@@ -5,7 +5,8 @@
 // makes the machine (~/DOS/Windows/disc) and starts Windows. Program Manager is found by using it, whatever its
 // colours: once the screen has settled, Alt, F, R opens its File ▸ Run..., which starts Notepad; Notepad saves
 // PM.TXT into C:\WINDOWS; then Notepad and Windows are left by their File ▸ Exit, and the window closes as WIN ends.
-// The file is read from the disc image afterwards by !Win31's own FAT reader. Run by hand:
+// The file is read from the disc image afterwards by !Win31's own FAT reader. Then VBMOUSE.DRV is put in and Windows
+// started again, for the pointer's check (below). Run by hand:
 //
 //   OSSYS_WIN31_MEDIA=/path/to/Windows.img OSSYS_FULL=1 pnpm -s test:e2e --project=chromium:ossys-dos win31.spec.ts
 import { existsSync, statSync } from "node:fs";
@@ -15,9 +16,9 @@ import { boot, item, openTerminal, sh, viewer } from "@ossys/test-kit/e2e";
 
 const media = process.env.OSSYS_WIN31_MEDIA ?? "";
 
-test("Windows 3.1 from the owner's disc image: Program Manager starts Notepad, which saves a file; Windows ends", async ({ page }) => {
+test("Windows 3.1 from the owner's disc image: Program Manager starts Notepad, which saves a file; Windows ends; the seamless pointer leaves no marks", async ({ page }) => {
   test.skip(!media || !existsSync(media), "OSSYS_WIN31_MEDIA does not name the owner's Windows disc image");
-  test.setTimeout(30 * 60_000);
+  test.setTimeout(50 * 60_000);
   const name = basename(media), size = statSync(media).size;
   await boot(page);
   const term = await openTerminal(page);
@@ -106,4 +107,52 @@ test("Windows 3.1 from the owner's disc image: Program Manager starts Notepad, w
     + `('/home/win31/${name}'); print(d.file('WINDOWS/PM.TXT'))`;
   expect((await sh(page, t3, `python -c "${read}"`, 60_000)).trim()).toBe("b'hello'");
   expect((await sh(page, t3, "cat ~/DOS/Windows/disc")).trim()).toBe(`/home/win31/${name}`);
+
+  // The pointer leaves no marks. VBMOUSE.DRV goes into the uploaded image (a copy in memory) as !Win31 --mouse puts
+  // it, the machine's pointer seamless, and Windows started again: the pointer, parked, then taken up and down across
+  // the screen and parked where it was, leaves the screen as it was. (Each upward move left marks while IMUL's flags
+  // were wrong: patches/0006-imul-word-flags.patch.)
+  const mouse = "import runpy; g = runpy.run_path('/apps/Utilities/!Win31/!RunImage.py', run_name='t'); d = g['Disc']"
+    + `('/home/win31/${name}'); ok, st = g['put_mouse'](d, d.file('WINDOWS/SYSTEM.INI').decode('latin-1')); `
+    + "open(g['MACHINE'] + '/dosbox.conf', 'w').write(g['conf'](True)); print(ok, st)";
+  expect((await sh(page, t3, `python -c "${mouse}"`, 5 * 60_000)).trim()).toBe("True 0");
+  await t3.locator(".close").click();
+  await item(viewer(page, "/apps/Utilities"), "!Win31").dblclick();
+  await expect(win).toHaveCount(1, { timeout: 120_000 });
+  last = -1;
+  since = Date.now();
+  await expect.poll(async () => {
+    const now = await look();
+    if (now.sum !== last || now.dark > 0.8) { last = now.sum; since = Date.now(); }
+    return Date.now() - since > 30_000;
+  }, { timeout: 15 * 60_000, intervals: [2000] }).toBe(true);
+  const area = (await canvas.boundingBox())!;
+  const at = (fx: number, fy: number, steps = 1) => page.mouse.move(area.x + area.width * fx, area.y + area.height * fy, { steps });
+  const pixels = (keep: boolean) => canvas.evaluate((el, keep) => {
+    const c = el as HTMLCanvasElement;
+    const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+    const g = globalThis as unknown as { win31Before?: Uint8ClampedArray };
+    if (keep) { g.win31Before = d; return 0; }
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i] !== g.win31Before![i] || d[i + 1] !== g.win31Before![i + 1] || d[i + 2] !== g.win31Before![i + 2]) n++;
+    return n;
+  }, keep);
+  await at(0.05, 0.95, 5);
+  await page.waitForTimeout(3000);
+  await pixels(true);
+  // (Rows down the screen, then back up: moves of a few rows at once, up and down, over whatever is there.)
+  const rows = [0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85];
+  for (const fy of [...rows, ...[...rows].reverse()]) {
+    await at(0.1, fy, 3);
+    await at(0.9, fy, 20);
+  }
+  await at(0.05, 0.95, 5);
+  await page.waitForTimeout(3000);
+  await page.screenshot({ path: test.info().outputPath("pointer.png") });
+  expect(await pixels(false)).toBe(0);
+  await canvas.focus();
+  await keys("Alt", "f", "x");
+  await page.waitForTimeout(5000);
+  await keys("Enter");
+  await expect(win).toHaveCount(0, { timeout: 5 * 60_000 });
 });

@@ -1,0 +1,22 @@
+DOSBox Staging 0.83.0 for OSSys: the two- and three-operand IMUL of words sets the carry and overflow flags rightly.
+- src/cpu/instructions.h: DIMULW (IMUL r16,r/m16 and IMUL r16,r/m16,imm: 0F AF, 69 and 6B) multiplied its operands
+  as they came, and the normal core gives the register or memory operand as an unsigned 16-bit value: a negative one
+  was taken as 32768 to 65535, so the product fell outside a word's range and CF and OF were set wherever that
+  operand was negative and the other not 0 (the result stored was right). Code that branches on the signed
+  comparison after it (JL, JGE: SF against OF) went the wrong way. Windows 3.1's VGA driver does, when the pointer
+  moves up: it multiplies the rows moved by the bytes in a row with IMUL AX,AX,5 and goes by JL, and with OF set it
+  put the pointer's image that many rows too early in its work area, so each upward move left the pointer's image
+  and pieces of what was under it on the screen. Both operands are now taken as signed words, as the older DOSBox
+  did.
+
+--- a/src/cpu/instructions.h
++++ b/src/cpu/instructions.h
+@@ -757,7 +757,7 @@
+ 
+ #define DIMULW(op1, op2, op3, load, save) \
+ 	{ \
+-		const auto res = op2 * op3; \
++		const auto res = static_cast<int16_t>(op2) * static_cast<int16_t>(op3); \
+ 		save(op1, res & 0xffff); \
+ 		FillFlagsNoCFOF(); \
+ 		if ((res >= -32768) && (res <= 32767)) { \

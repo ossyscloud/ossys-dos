@@ -93,6 +93,9 @@ seamless mouse is VBMOUSE.DRV of VBADOS 0.67 (GPL-2.0-or-later, the released
 binary checked by SHA-256, with the release's source in
 `/usr/systems/dos/doc/vbados`), which !Win31 installs into the machine's copy
 only when the user says so (`!Run --mouse`), saying what it changed.
+`patches/0006-imul-word-flags.patch` mends Staging's IMUL of words, whose wrong
+overflow flag made Windows' VGA driver leave the pointer's marks on the screen
+at every upward move, whichever mouse driver it had.
 
 Where things are is set in one place each: the program's path is the
 manifest's `program` (the recipe installs everything under the directory above
@@ -136,7 +139,8 @@ keeps a program's writes into a read-only folder in `~/DOS/Saves`.
 `tests/win31.spec.ts` (Chromium) needs the owner's Windows disc image, named by
 `OSSYS_WIN31_MEDIA`, and is skipped without it: the image uploaded into /home,
 !Win31's first run, and Program Manager used to start Notepad, which saves a
-file, before Windows is left.
+file, before Windows is left; then VBMOUSE.DRV put in, Windows started again,
+and the seamless pointer taken down and up the screen must leave it as it was.
 
 ## What the user supplies
 
