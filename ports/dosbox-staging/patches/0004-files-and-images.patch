@@ -1,0 +1,68 @@
+DOSBox Staging 0.83.0 for OSSys: files and images (OSSys's front end, ossys_front.cpp, chooses the drives; this is
+Staging's side of it).
+- src/shell/autoexec.cpp: a program or batch file whose folder DOS may not write to (a read-only place) has the
+  machine folder's Saves/<the folder's name> mounted over C: as an overlay, after its folder is mounted as C: and
+  before it runs, so that what it writes is kept there (the front end says where: OSSYS_Overlay).
+
+--- a/src/shell/autoexec.cpp
++++ b/src/shell/autoexec.cpp
+@@ -14,6 +14,9 @@
+ #include "shell/shell.h"
+ #include "utils/string_utils.h"
+ #include "misc/unicode.h"
++#if defined(__ossys__)
++#include "misc/ossys_front.h"
++#endif
+ 
+ #include <algorithm>
+ #include <iostream>
+@@ -249,6 +252,9 @@
+ 	// Mount specified directory as drive C, after [autoexec] is executed,
+ 	// just before executing the final command
+ 	void ReMountDirAsDriveC(const std::string& directory);
++#if defined(__ossys__)
++	void OssysOverlay();
++#endif
+ 
+ 	void AddMessages();
+ };
+@@ -380,6 +386,9 @@
+ 		// Check if argument is a batch file
+ 		if (extension_ucase == "BAT") {
+ 			ReMountDirAsDriveC(path.parent_path().string());
++#if defined(__ossys__)
++			OssysOverlay();
++#endif
+ 			// BATch files are called else exit will not work
+ 			AddLine(Placement::CommandsAfterAutoexecSection,
+ 			        CmdCall + path.filename().string() + following(index));
+@@ -407,6 +416,9 @@
+ 
+ 		// Consider argument as executable
+ 		ReMountDirAsDriveC(path.parent_path().string());
++#if defined(__ossys__)
++		OssysOverlay();
++#endif
+ 		AddLine(Placement::CommandsAfterAutoexecSection,
+ 		        path.filename().string() + following(index));
+ 		has_dir_or_command = true;
+@@ -810,6 +822,19 @@
+ 	AutoMountDriveC(directory, Placement::CommandsAfterAutoexecSection);
+ }
+ 
++#if defined(__ossys__)
++// OSSys: where DOS may not write to the program's folder (a read-only place), its writes go to the machine folder's
++// Saves/<the folder's name>, an overlay on C: (the front end says where).
++void AutoExecModule::OssysOverlay()
++{
++	const auto overlay = OSSYS_Overlay();
++	if (!overlay.empty()) {
++		AddLine(Placement::CommandsAfterAutoexecSection,
++		        CmdMount + "C " + Quote + overlay + Quote + " -t overlay" + ToNul);
++	}
++}
++#endif
++
+ void AutoExecModule::AddMessages()
+ {
+ 	MSG_Add("AUTOEXEC_BAT_GENERATED",

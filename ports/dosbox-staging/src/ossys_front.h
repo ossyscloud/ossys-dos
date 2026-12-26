@@ -15,4 +15,22 @@ std::vector<std::string> OSSYS_FrontEnd(int argc, char* argv[]);
 // Whether Staging's information lines are kept from standard error (only its errors written).
 bool OSSYS_Quiet();
 
+// Where writes to C: go when DOS may not write to the program's folder (its AUTOEXEC.BAT mounts it on C: as an overlay,
+// patches/0004), or "".
+std::string OSSYS_Overlay();
+
+union SDL_Event;
+
+// An event the front end takes before Staging sees it (the DOS menu: its choices, and the clicks and the key that open
+// it): true if it was taken. Called from Staging's event loop, and from the loop that waits while it is paused.
+bool OSSYS_HandleEvent(const SDL_Event& event);
+
+// Whether emulation and sound pause while the window is out of sight (iconised, another workspace, a hidden tab).
+bool OSSYS_PauseWhenHidden();
+
+// Staging's side (sdl_gui.cpp, patches/0003): emulation and sound paused until the window is seen again
+// (`until_shown`), or until OSSYS_Resume; and the end of a pause.
+void GFX_OssysPause(bool until_shown);
+void GFX_OssysResume();
+
 #endif

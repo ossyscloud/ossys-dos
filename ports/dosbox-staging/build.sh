@@ -8,6 +8,11 @@
 #   /usr/systems/dos/resources/          Staging's resources: code pages and keyboard layouts (FreeDOS's), translations,
 #                                        mapper files, the Y: drive's tools; not the OpenGL shaders or the web server's
 #   /usr/systems/dos/dosbox-ossys.conf   OSSys's settings (beside this file), which the front end gives Staging first
+#   /usr/systems/dos/!Boot               the pictures of the files DOS runs, acted on at the desktop's start for the
+#                                        group's members (the manifest's desktop.start; !Boot beside this file)
+#   /apps/Utilities/!DOS                 the application (the component's apps/), the DOS prompt in the machine folder
+#                                        ~/DOS, which it makes the first time: the group's too, staged in
+#                                        .cache/ports/systems/dos-apps
 #   /usr/systems/dos/doc/                the licences, the SOURCE note, this recipe and OSSys's changes
 #   /usr/lib/personalities/dos.json      the manifest (personality.json beside this file), in out/ for everyone, as
 #                                        every manifest is: the Personalities module shows it only to the group's members
@@ -46,7 +51,8 @@ stage="$ports/systems/dos"
 work="$repo/.cache/dos"
 jobs="${DOSBOX_JOBS:-6}"
 up_to_date dosbox-staging "$repo/.cache/sysroot-threads/.built-from" "$here"/patches/*.patch "$here"/src/* "$here/personality.json" \
-  "$here/dosbox-ossys.conf" "$dev"/lib/lib{SDL2,SDL2_image,png16,z,fluidsynth,mt32emu,iir_static,speexdsp,opusfile,opus,ogg}.a \
+  "$here/dosbox-ossys.conf" "$here/!Boot/!Boot" "$here/!Boot/!Sprites"/* "$here/../../apps/Utilities/!DOS/!Boot" "$here/../../apps/Utilities/!DOS/!Run" "$here/../../apps/Utilities/!DOS/!Sprites"/* \
+  "$dev"/lib/lib{SDL2,SDL2_image,png16,z,fluidsynth,mt32emu,iir_static,speexdsp,opusfile,opus,ogg}.a \
   && [ -f "$stage/bin/dosbox" ] && [ -f "$out/usr/lib/personalities/dos.json" ] && exit 0
 command -v cmake >/dev/null && command -v ninja >/dev/null || { echo "port: dosbox-staging: needs cmake and ninja (scripts/setup-dev.sh installs them)" >&2; exit 1; }
 
@@ -156,6 +162,10 @@ printf '\000\021\015ossys.confinedos' >> "$stage/bin/dosbox"
 cp -r "$build/resources" "$stage/resources"
 rm -rf "$stage/resources/shaders" "$stage/resources/shader-presets" "$stage/resources/webserver"
 install -m 644 "$here/dosbox-ossys.conf" "$stage/dosbox-ossys.conf"
+cp -R "$here/!Boot" "$stage/!Boot"
+# The application (the component's apps/Utilities/!DOS), the group's as the tree it opens.
+rm -rf "$ports/systems/dos-apps" && mkdir -p "$ports/systems/dos-apps/Utilities"
+cp -R "$here/../../apps/Utilities/!DOS" "$ports/systems/dos-apps/Utilities/"
 install -D -m 644 "$here/personality.json" "$out/usr/lib/personalities/dos.json"
 
 # The licences, the note, this recipe and OSSys's changes.

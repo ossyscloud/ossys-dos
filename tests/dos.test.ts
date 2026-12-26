@@ -3,14 +3,16 @@
 // program written here as bytes, started from bash by its own path, writes a file in its folder (C:) with its
 // arguments; a batch file shows what the confinement leaves DOSBox (MOUNT of a folder outside its reach, a write into
 // /home/!Boot); a 32-bit Windows program is refused, saying so; someone outside the group (the same image with no access
-// map beside it) is told whose the personality is; and with the personality turned off, the file is refused. Skipped
-// without an image built with the component (pnpm ports dosbox-staging, then OSSYS_RISCOS_MODULES=1 pnpm image).
+// map beside it) is told whose the personality is; and with the personality turned off, the file is refused. Disc
+// images, configurations and a read-only folder's saves are opened as the front end's table says. And sound: a program
+// sounding the PC speaker, then a note through the MPU-401 (FluidSynth), heard at its pitch by a stand-in for the page's
+// audio. Skipped without an image built with the component (pnpm ports dosbox-staging, then OSSYS_RISCOS_MODULES=1 pnpm image).
 import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { bootStack, out, root, shutDown, type Stack } from "@ossys/test-kit";
+import { bootStack, FakeAudio, out, root, shutDown, type Stack } from "@ossys/test-kit";
 
 const staged = new URL(".cache/ports/systems/dos/bin/dosbox", root).pathname;
 const image = new URL(".cache/img/", root).pathname;
@@ -41,6 +43,29 @@ PE.write("MZ", 0, "latin1");
 PE.writeUInt16LE(0x40, 0x18);
 PE.writeUInt32LE(0x40, 0x3c);
 PE.write("PE\0\0", 0x40, "latin1");
+
+// A CD image of one empty directory (ISO 9660: the volume descriptor at sector 16, its terminator, the path tables and
+// the root directory), enough for DOS to mount as a CD.
+function iso9660(): Buffer {
+  const S = 2048, b = Buffer.alloc(21 * S);
+  const both32 = (at: number, v: number) => { b.writeUInt32LE(v, at); b.writeUInt32BE(v, at + 4); };
+  const both16 = (at: number, v: number) => { b.writeUInt16LE(v, at); b.writeUInt16BE(v, at + 2); };
+  const record = (at: number, name: number) => {
+    b[at] = 34; both32(at + 2, 20); both32(at + 10, S); b[at + 25] = 2; both16(at + 28, 1); b[at + 32] = 1; b[at + 33] = name;
+  };
+  const pvd = 16 * S;
+  b[pvd] = 1; b.write("CD001", pvd + 1, "latin1"); b[pvd + 6] = 1;
+  b.write("OSSYS".padEnd(32), pvd + 40, "latin1");
+  both32(pvd + 80, 21); both16(pvd + 120, 1); both16(pvd + 124, 1); both16(pvd + 128, S); both32(pvd + 132, 10);
+  b.writeUInt32LE(18, pvd + 140); b.writeUInt32BE(19, pvd + 148);
+  record(pvd + 156, 0);
+  b[pvd + 881] = 1;
+  b[17 * S] = 255; b.write("CD001", 17 * S + 1, "latin1"); b[17 * S + 6] = 1;
+  b[18 * S] = 1; b.writeUInt32LE(20, 18 * S + 2); b.writeUInt16LE(1, 18 * S + 6);
+  b[19 * S] = 1; b.writeUInt32BE(20, 19 * S + 2); b.writeUInt16BE(1, 19 * S + 6);
+  record(20 * S, 0); record(20 * S + 34, 1);
+  return b;
+}
 
 describe.skipIf(!inImage)("MS-DOS programs, started by DOSBox Staging from the image", () => {
   let dir = "";
@@ -77,8 +102,115 @@ describe.skipIf(!inImage)("MS-DOS programs, started by DOSBox Staging from the i
     expect(await run(["/tmp/d/WIN.EXE"])).toEqual({ code: 126, text: "/tmp/d/WIN.EXE: a 32-bit Windows program: MS-DOS programs only run here\n" });
   }, 180_000);
 
+  // Files and images (stage 5a): each kind of file opened starts the drives it should. The machine folder's
+  // dosbox.conf, whose [autoexec] comes after the front end's mounts, writes Staging's list of them into a folder of
+  // the test's and ends; the images are made by Staging's own MAKEIMG (from a configuration opened so, itself a case), and a
+  // CD's by the test (iso9660 below).
+  it("opens images and configurations with the drives they need", async () => {
+    writeFileSync(join(dir, "DISC.ISO"), iso9660());
+    writeFileSync(join(dir, "machine.conf"), ["[autoexec]", "@MOUNT O /tmp/d/out >NUL", "@MOUNT > O:\\MOUNTS.TXT", "@EXIT", ""].join("\r\n"));
+    // (Its own drives/e, so that its mounts are told from the machine folder's.)
+    mkdirSync(join(dir, "!GAME", "drives", "e"), { recursive: true });
+    writeFileSync(join(dir, "!GAME", "dosbox.conf"), "[cpu]\n");
+    mkdirSync(join(dir, "out"), { recursive: true });
+    // (MAKEIMG asks before it writes: answered from a file.)
+    mkdirSync(join(dir, "mk"), { recursive: true });
+    writeFileSync(join(dir, "mk", "dosbox.conf"), ["[autoexec]", "@MOUNT O /tmp/d/out >NUL", "@ECHO Y> O:\\Y.TXT",
+      "@MAKEIMG /tmp/d/FLOP.IMA -t fd_1440kb < O:\\Y.TXT >NUL", "@MAKEIMG /tmp/d/HD.IMG -t hd_20mb < O:\\Y.TXT >NUL", "@EXIT", ""].join("\r\n"));
+    const open = (file: string, as: string) => `/usr/systems/dos/bin/dosbox --ossys-open '${file}' >/dev/null 2>&1; mv /tmp/d/out/MOUNTS.TXT /tmp/d/out/${as}.TXT`;
+    const script = [
+      "set -e; /usr/systems/dos/bin/dosbox --ossys-open /tmp/d/mk/dosbox.conf",
+      "mkdir -p ~/DOS/drives/c && cp /tmp/d/machine.conf ~/DOS/dosbox.conf",
+      open("/tmp/d/FLOP.IMA", "FLOPPY"), open("/tmp/d/HD.IMG", "HDD"), open("/tmp/d/DISC.ISO", "CD"), open("/tmp/d/!GAME", "CONF"), "echo done",
+    ].join("\n");
+    expect(await run(["/bin/bash", "-c", script])).toEqual({ code: 0, text: "done\n" });
+    // (MOUNT's table, without its colours: "A:   FAT image   /tmp/d/FLOP.IMA".)
+    const mounts = (as: string) => readFileSync(join(dir, "out", `${as}.TXT`), "latin1").replace(new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g"), "");
+    expect(mounts("FLOPPY"), mounts("FLOPPY")).toMatch(/^ A: +FAT image .*FLOP\.IMA/m);
+    expect(mounts("FLOPPY"), mounts("FLOPPY")).toMatch(/^ C: +Local directory +drives\/c\//m);
+    expect(mounts("HDD"), mounts("HDD")).toMatch(/^ C: +FAT image .*HD\.IMG/m);
+    expect(mounts("CD"), mounts("CD")).toMatch(/^ D: .*DISC\.ISO/m);
+    expect(mounts("CONF"), mounts("CONF")).toMatch(/^ E: +Local directory +drives\/e\//m);
+  }, 180_000);
+
+  it("keeps what a program writes in a folder DOS may not write to in ~/DOS/Saves", async () => {
+    const script = "mkdir -p '/home/!Boot/ROGAME' && cp /tmp/d/HELLO.COM '/home/!Boot/ROGAME/' && '/home/!Boot/ROGAME/HELLO.COM' kept"
+      + " && cat ~/DOS/Saves/ROGAME/HELLO.TXT && ls '/home/!Boot/ROGAME'";
+    expect(await run(["/bin/bash", "-c", script])).toEqual({ code: 0, text: "hello from DOS: keptHELLO.COM\n" });
+  }, 180_000);
+
   it("is not there for someone outside the group dos", async () => {
     expect(await run(["/tmp/d/HELLO.COM"], join(dir, "img"))).toEqual({ code: 126, text: "/tmp/d/HELLO.COM: MS-DOS programs are for members of the group dos\n" });
+  }, 180_000);
+});
+
+// TONE.COM: the PC speaker at 440 Hz for a second (the timer's channel 2, divisor 2712, gated by port 61h), a second's
+// silence, then a flute's A (General MIDI 73, note 69) for a second through the MPU-401 in UART mode, which Staging plays
+// by FluidSynth with the system's soundfont. (INT 15h, AH=86h, waits CX:DX microseconds.)
+const wait = (us: number) => [0xb9, us >>> 16, 0x00, 0xba, us & 0xff, (us >>> 8) & 0xff, 0xb4, 0x86, 0xcd, 0x15];
+const TONE = Buffer.from([
+  0xb0, 0xb6, 0xe6, 0x43, 0xb8, 0x98, 0x0a, 0xe6, 0x42, 0x88, 0xe0, 0xe6, 0x42, // channel 2, square wave, 2712
+  0xe4, 0x61, 0x0c, 0x03, 0xe6, 0x61, ...wait(1_000_000), 0xe4, 0x61, 0x24, 0xfc, 0xe6, 0x61, ...wait(1_000_000), // on, off
+  0xba, 0x31, 0x03, 0xb0, 0x3f, 0xee, 0x4a, // UART mode; data port 330h
+  ...[0xc0, 73, 0x90, 69, 100].flatMap((b) => [0xb0, b, 0xee]), ...wait(1_000_000), // flute; note on
+  ...[0x80, 69, 0].flatMap((b) => [0xb0, b, 0xee]), ...wait(500_000), 0xb8, 0x00, 0x4c, 0xcd, 0x21, // note off; exit
+]);
+
+/** The strongest frequency from 200 to 1000 Hz of a mono signal, by a discrete Fourier transform at each whole hertz. */
+function pitch(x: number[], rate: number): number {
+  let best = 0, at = 0;
+  for (let f = 200; f <= 1000; f++) {
+    let re = 0, im = 0;
+    for (let i = 0; i < x.length; i++) { const a = (2 * Math.PI * f * i) / rate; re += x[i]! * Math.cos(a); im += x[i]! * Math.sin(a); }
+    if (re * re + im * im > best) { best = re * re + im * im; at = f; }
+  }
+  return at;
+}
+
+describe.skipIf(!existsSync(staged) || !existsSync(new URL("usr/share/soundfonts/default.sf2", out)))("MS-DOS sound", () => {
+  const audio = new FakeAudio("running");
+  let s: Stack | undefined;
+  let dir = "";
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), "dos-sound-"));
+    writeFileSync(join(dir, "TONE.COM"), TONE);
+    // (No desktop here: SDL's video is its dummy; its sound is its OSS driver on /dev/dsp.)
+    writeFileSync(join(dir, "tone.sh"), "SDL_VIDEODRIVER=dummy /home/TONE.COM\n");
+    const sys = new URL(".cache/ports/systems/dos/", root);
+    s = await bootStack({
+      "usr/lib/personalities/dos.json": manifest, "bin/bash": bash, "bin/sh": new URL("sh", bash),
+      "usr/systems/dos/bin/dosbox": new URL("bin/dosbox", sys), "usr/systems/dos/dosbox-ossys.conf": new URL("dosbox-ossys.conf", sys),
+      "usr/share/soundfonts/default.sf2": new URL("usr/share/soundfonts/default.sf2", out), "home/TONE.COM": new URL(`file://${join(dir, "TONE.COM")}`),
+      "home/tone.sh": new URL(`file://${join(dir, "tone.sh")}`),
+    }, {}, { audio });
+  }, 120_000);
+  afterAll(async () => {
+    audio.stop();
+    if (s) await shutDown(s);
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("plays the PC speaker and General MIDI through FluidSynth on the audio device, each at its pitch", async () => {
+    audio.run(1);
+    await s!.run("/bin/bash /home/tone.sh", 120_000);
+    audio.stop();
+    // (The stream DOSBox played on, by SDL's OSS driver: 48 kHz stereo. Its loud stretches, in tenths of a second.)
+    const g = [...audio.gone, ...audio.streams.values()].filter((x) => x.ring.rate === 48000 && x.ring.channels === 2).pop();
+    expect(g, "no 48 kHz stereo stream").toBeDefined();
+    const left = g!.played.filter((_, i) => i % 2 === 0);
+    const runs: [number, number][] = [];
+    for (let t = 0; t + 4800 <= left.length; t += 4800) {
+      const loud = Math.sqrt(left.slice(t, t + 4800).reduce((a, v) => a + v * v, 0) / 4800) > 0.005;
+      const last = runs[runs.length - 1];
+      if (loud && last && last[1] === t) last[1] = t + 4800;
+      else if (loud) runs.push([t, t + 4800]);
+    }
+    const long = runs.filter(([a, b]) => b - a >= 4800 * 5);
+    expect(long.length, JSON.stringify(runs)).toBe(2);
+    // (A tenth of a second from the middle of each.)
+    const middle = ([a, b]: [number, number]) => left.slice(Math.floor((a + b) / 2) - 2400, Math.floor((a + b) / 2) + 2400);
+    expect(Math.abs(pitch(middle(long[0]!), 48000) - 440), "the speaker's pitch").toBeLessThanOrEqual(5);
+    expect(Math.abs(pitch(middle(long[1]!), 48000) - 440), "the flute's pitch").toBeLessThanOrEqual(5);
   }, 180_000);
 });
 

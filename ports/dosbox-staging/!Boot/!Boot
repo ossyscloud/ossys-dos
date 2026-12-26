@@ -1,0 +1,5 @@
+#!/bin/sh
+# !Boot for the MS-DOS personality (/usr/systems/dos/!Boot, the manifest's desktop.start): the pictures of the files
+# DOS runs (dos_file_exe, dos_file_com, dos_file_bat), acted on when the desktop starts for the group dos's members.
+# The Filer draws .exe, .com and .bat files with them (the manifest's desktop.extensions).
+filer sprites "$APP/!Sprites"

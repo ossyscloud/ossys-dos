@@ -1,9 +1,14 @@
-// The MS-DOS personality on the desktop: DOSBox Staging started at a Terminal with no file opens a window of its own
-// with the DOS prompt, in the machine folder (~/DOS, whose drives/c it mounts as C:), and takes what is typed into it:
-// a directory made at the prompt is there in ~/DOS/drives/c. Skipped when the image has no DOSBox (pnpm ports
-// dosbox-staging, then OSSYS_RISCOS_MODULES=1 pnpm image).
+// The MS-DOS personality on the desktop. DOSBox Staging started at a Terminal with no file opens a window of its own
+// with the DOS prompt, in the machine folder (~/DOS, whose drives/c it mounts as C:), and takes what is typed into it.
+// A batch file double-clicked in the Filer (drawn with DOS's own sprite) runs a .COM program, written here as bytes,
+// that records the keys DOS is given: F12 and Ctrl-F2, which the desktop keeps from other programs, reach it (the
+// window takes the desktop's keys, ADR 0125), the window switcher's Ctrl-` does not, and the DOS menu (a menu click
+// with Ctrl held) sends F11 from Send keys. !DOS makes the machine folder and gives the prompt; iconised, emulation
+// pauses (Staging's title says PAUSED) and goes on when it is seen again. Skipped when the image has no DOSBox (pnpm
+// ports dosbox-staging, then OSSYS_RISCOS_MODULES=1 pnpm image). Files and images: a floppy's image opened by the Filer's
+// Open with DOS is A:, and a folder dropped on the window the next free drive (D:).
 import { expect, test } from "@playwright/test";
-import { boot, openTerminal, sh } from "@ossys/test-kit/e2e";
+import { boot, item, openTerminal, sh, viewer } from "@ossys/test-kit/e2e";
 
 test("a DOS window opens with the prompt, and takes what is typed", async ({ page }) => {
   test.setTimeout(180_000);
@@ -28,14 +33,137 @@ test("a DOS window opens with the prompt, and takes what is typed", async ({ pag
     return light > 50 && dark > light * 10;
   });
   await expect.poll(text, { timeout: 60_000 }).toBe(true);
-  // (Given the keyboard without a click: the window is larger than the test's screen, and its middle is under the icon bar.)
+  // (Given the keyboard without a click, which DOS would have as a mouse click.)
   await canvas.focus();
-  // (DOS reads the keys, not the characters: the colon is Shift and the key beside L, as a person types it.)
-  await page.keyboard.type("md c");
+  // (DOS reads the keys, not the characters: the colon is Shift and the key beside L, as a person types it. Typed at a
+  // person's pace: keys that come all at once, on a loaded machine, overrun the emulated keyboard's buffer.)
+  await page.keyboard.type("md c", { delay: 60 });
   await page.keyboard.press("Shift+Semicolon");
-  await page.keyboard.type("\\typed");
+  await page.keyboard.type("\\typed", { delay: 60 });
   await page.keyboard.press("Enter");
   // (The Terminal has the keyboard again: the DOS window covers it.)
   await term.getByRole("textbox", { name: "Terminal input" }).focus();
   await expect.poll(() => sh(page, term, "ls ~/DOS/drives/c"), { timeout: 30_000 }).toMatch(/^TYPED\n/i);
+});
+
+// KEYS.COM: reads keys by INT 16h (AH=10h, the enhanced keyboard's, which has F11 and F12) until Escape, and writes the
+// scan code of each into KEYS.TXT in its folder.
+const KEYS = "vwACtBDNFjwbdAWIJUfr87Q8Mcm6MQHNIYnDtECJ+YHpAAK6AALNIbQ+zSG4AEzNIUtFWVMuVFhUAA==";
+const dosWindow = (page: import("@playwright/test").Page, title: RegExp) =>
+  page.locator('.window[data-kind="canvas"]').filter({ has: page.locator(".title", { hasText: title }) });
+
+test("a batch file from the Filer: DOS has F12 and Ctrl-F2, not the switcher's key; the DOS menu sends keys", async ({ page }) => {
+  test.setTimeout(240_000);
+  await boot(page);
+  const term = await openTerminal(page);
+  const there = await sh(page, term, "test -x /usr/systems/dos/bin/dosbox && echo yes || echo no");
+  test.skip(there.trim() !== "yes", "DOSBox Staging is not in this image");
+  await sh(page, term, `rm -rf /home/dos3 && mkdir /home/dos3 && echo ${KEYS} | base64 -d > /home/dos3/KEYS.COM && printf '@KEYS.COM\\r\\n' > /home/dos3/KEYS.BAT && echo made`);
+  await term.locator(".close").click();
+  await page.locator('#iconbar .icon[data-icon-name="Files"]').click();
+  await item(viewer(page, "/home"), "dos3").dblclick();
+  const folder = viewer(page, "/home/dos3");
+  // DOS's own pictures for the files it runs (the manifest's desktop.extensions, its !Boot's sprites).
+  await expect(item(folder, "KEYS.COM")).toHaveAttribute("data-sprite", "dos_file_com");
+  await expect(item(folder, "KEYS.BAT")).toHaveAttribute("data-sprite", "dos_file_bat");
+  await item(folder, "KEYS.BAT").dblclick();
+  const win = dosWindow(page, /KEYS/i);
+  await expect(win).toBeVisible({ timeout: 120_000 });
+  const canvas = win.locator("canvas");
+  await canvas.focus();
+  await page.waitForTimeout(1500);
+  await page.keyboard.press("F12");
+  await page.keyboard.press("Control+F2");
+  // The window switcher's key stays the desktop's: a quick press swaps to the window used before.
+  await page.keyboard.down("Control");
+  await page.keyboard.press("Backquote");
+  await page.keyboard.up("Control");
+  await expect(win).not.toHaveClass(/focused/);
+  // (Back to the front by its title bar, which DOS does not hear.)
+  await win.locator(".title").click();
+  await canvas.focus();
+  // The DOS menu: a menu click with Ctrl held (a plain one is DOS's right button). Send keys ▸ F11.
+  const box = (await canvas.boundingBox())!;
+  await page.keyboard.down("Control");
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: "right" });
+  await page.keyboard.up("Control");
+  const entry = (text: string) => page.locator(`.menu div.entry[data-text="${text}"]`);
+  await expect(entry("Send keys")).toBeVisible();
+  await expect(entry("Pause")).toBeVisible();
+  await entry("Send keys").hover();
+  await entry("F11").click();
+  await canvas.focus();
+  await page.keyboard.press("Escape");
+  // (Gone once DOSBox has ended: its title changes back first.)
+  await expect(page.locator('.window[data-kind="canvas"]')).toHaveCount(0, { timeout: 60_000 });
+  const t2 = await openTerminal(page);
+  expect((await sh(page, t2, "od -An -tx1 /home/dos3/KEYS.TXT")).trim()).toBe("86 5f 85");
+});
+
+test("!DOS makes the machine folder and gives the prompt; iconised, emulation pauses until the window is seen", async ({ page }) => {
+  test.setTimeout(240_000);
+  await boot(page);
+  const term = await openTerminal(page);
+  const there = await sh(page, term, "test -d /apps/Utilities/!DOS && echo yes || echo no");
+  test.skip(there.trim() !== "yes", "!DOS is not in this image");
+  await sh(page, term, "rm -rf ~/DOS && echo gone");
+  await term.locator(".close").click();
+  await page.locator('#iconbar .icon[data-icon-name="Apps"]').click();
+  await item(viewer(page, "/apps"), "Utilities").dblclick();
+  await item(viewer(page, "/apps/Utilities"), "!DOS").dblclick();
+  const win = dosWindow(page, /DOSBox/);
+  await expect(win).toBeVisible({ timeout: 120_000 });
+  await expect(win.locator(".title")).not.toHaveText(/PAUSED/);
+  await win.locator(".titlebar .iconise").click();
+  await expect(win).toBeHidden();
+  await expect(win.locator(".title")).toHaveText(/PAUSED/, { timeout: 20_000 });
+  await page.locator("#windows .iconised").last().dblclick();
+  await expect(win).toBeVisible();
+  await expect(win.locator(".title")).not.toHaveText(/PAUSED/, { timeout: 20_000 });
+  const t2 = await openTerminal(page);
+  expect((await sh(page, t2, "cd ~/DOS && for d in drives/c Saves Captures ROMs SoundFonts; do test -d $d || echo no $d; done; test -f dosbox.conf && echo made")).trim()).toBe("made");
+});
+
+test("an image opened with DOS from the Filer's menu, and a folder dropped on its window, are its drives", async ({ page }) => {
+  test.setTimeout(240_000);
+  await boot(page);
+  const term = await openTerminal(page);
+  const there = await sh(page, term, "test -x /usr/systems/dos/bin/dosbox && echo yes || echo no");
+  test.skip(there.trim() !== "yes", "DOSBox Staging is not in this image");
+  // (A blank floppy's image, formatted: FAT12's boot sector and its two FATs, written by Python.)
+  const fat12 = "import struct; b = bytearray(1474560); b[0:11] = b'\\xeb\\x3c\\x90OSSYS   '; "
+    + "struct.pack_into('<HBHBHHBHHH', b, 11, 512, 1, 1, 2, 224, 2880, 0xf0, 9, 18, 2); b[510:512] = b'\\x55\\xaa'; "
+    + "b[512:515] = b[5120:5123] = b'\\xf0\\xff\\xff'; open('/home/dos5/FLOP.IMG', 'wb').write(b)";
+  await sh(page, term, `rm -rf ~/dos5 && mkdir -p ~/dos5/EXTRA ~/DOS/drives/c && rm -f ~/DOS/drives/c/M.TXT && python -c "${fat12}" && ls ~/dos5`, 60_000);
+  await term.locator(".close").click();
+  await page.locator('#iconbar .icon[data-icon-name="Files"]').click();
+  await item(viewer(page, "/home"), "dos5").dblclick();
+  const folder = viewer(page, "/home/dos5");
+  await expect(item(folder, "FLOP.IMG")).toBeVisible();
+  // File 'FLOP.IMG' ▸ Open with DOS (the manifest's desktop.open-with: .img is no one's to double-click).
+  await item(folder, "FLOP.IMG").click({ button: "right" });
+  await page.locator(`.menu > .entry[data-text="File 'FLOP.IMG'"]`).hover();
+  await page.locator('.menu .entry[data-text="Open with DOS"]').click();
+  const win = page.locator('.window[data-kind="canvas"]');
+  await expect(win).toHaveCount(1, { timeout: 120_000 });
+  await page.waitForTimeout(1500);
+  // The folder dropped on the window: the first free drive from D:.
+  await item(folder, "EXTRA").dragTo(win.locator("canvas"), { targetPosition: { x: 40, y: 40 } });
+  await page.waitForTimeout(1000);
+  await win.locator(".title").click();
+  await win.locator("canvas").focus();
+  await page.keyboard.type("mount ", { delay: 60 });
+  await page.keyboard.press("Shift+Period");
+  await page.keyboard.type(" c", { delay: 60 });
+  await page.keyboard.press("Shift+Semicolon");
+  await page.keyboard.type("\\m.txt", { delay: 60 });
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("exit", { delay: 60 });
+  await page.keyboard.press("Enter");
+  await expect(win).toHaveCount(0, { timeout: 60_000 });
+  const t2 = await openTerminal(page);
+  // (MOUNT's table: "A:   FAT image   ../dos5/FLOP.IMG".)
+  const mounts = await sh(page, t2, "cat ~/DOS/drives/c/M.TXT");
+  expect(mounts, mounts).toMatch(/^\s*A:\s+FAT image\s.*FLOP\.IMG/m);
+  expect(mounts, mounts).toMatch(/^\s*D:\s+Local directory\s+\/home\/dos5\/EXTRA/m);
 });

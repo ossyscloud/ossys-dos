@@ -1,0 +1,153 @@
+DOSBox Staging 0.83.0 for OSSys: the DOS menu and pausing while out of sight (OSSys's front end, ossys_front.cpp,
+does the menu; these are Staging's sides of it).
+- src/gui/sdl_gui.cpp: the front end sees each event first (the DOS menu's choices, a menu click with Ctrl held and
+  the Menu key, which open it); a pause of OSSys's (GFX_OssysPause), until the window can be seen again or until the
+  menu's Pause is chosen again, in which the menu still opens and closing the window still quits; a minimized window
+  (OSSys's SDL driver says so of a window out of sight: iconised, on another workspace, a hidden tab) pauses so.
+- src/gui/mapper.cpp: a handler run by its name (MAPPER_OssysRun), for the menu's Mute and Screenshot.
+- src/gui/render/render.cpp: Ctrl-F2 left to DOS (Staging binds it to reloading the OpenGL shader, which OSSys has not).
+
+--- a/src/gui/sdl_gui.cpp
++++ b/src/gui/sdl_gui.cpp
+@@ -34,6 +34,7 @@
+ #include "hardware/video/vga.h"
+ #include "misc/cross.h"
+ #include "misc/notifications.h"
++#include "misc/ossys_front.h"
+ #include "misc/support.h"
+ #include "misc/video.h"
+ #include "utils/checks.h"
+@@ -402,6 +403,65 @@
+ 	return sdl.is_paused;
+ }
+ 
++#if defined(__ossys__)
++// OSSys: emulation and sound paused until the window can be seen again (`until_shown`), or until the DOS menu's Pause
++// is chosen again (GFX_OssysResume). Meanwhile the DOS menu still opens and closing the window still quits; nothing
++// else reaches DOS. A wait for events while the window is out of sight wakes only to look whether it is seen again.
++void GFX_OssysPause(const bool until_shown)
++{
++	if (sdl.is_paused) {
++		return;
++	}
++	sdl.is_paused = true;
++	TITLEBAR_RefreshTitle();
++	KEYBOARD_ClrBuffer();
++	MIXER_LockMixerThread();
++
++	SDL_Event event;
++	while (sdl.is_paused && !DOSBOX_IsShutdownRequested()) {
++		if (!SDL_WaitEvent(&event)) {
++			continue;
++		}
++		if (OSSYS_HandleEvent(event)) {
++			continue;
++		}
++		switch (event.type) {
++		case SDL_QUIT: GFX_RequestExit(true); break;
++		case SDL_WINDOWEVENT:
++			if (event.window.event == SDL_WINDOWEVENT_RESTORED) {
++				GFX_ResetScreen();
++				if (until_shown) {
++					sdl.is_paused = false;
++				}
++			} else if (event.window.event == SDL_WINDOWEVENT_CLOSE) {
++				GFX_RequestExit(true);
++			}
++			break;
++		case SDL_KEYDOWN:
++			// (Alt-Pause, Staging's own key for its pause, ends this one too.)
++			if (!until_shown && event.key.keysym.sym == SDLK_PAUSE && (event.key.keysym.mod & KMOD_ALT)) {
++				sdl.is_paused = false;
++			}
++			break;
++		default: break;
++		}
++	}
++	sdl.is_paused = false;
++	// (The modifiers held when the pause began come up: they may have been let go meanwhile.)
++	KEYBOARD_AddKey(KBD_leftalt, false);
++	KEYBOARD_AddKey(KBD_rightalt, false);
++	KEYBOARD_AddKey(KBD_leftctrl, false);
++	KEYBOARD_AddKey(KBD_rightctrl, false);
++	MIXER_UnlockMixerThread();
++	TITLEBAR_RefreshTitle();
++}
++
++void GFX_OssysResume()
++{
++	sdl.is_paused = false;
++}
++#endif
++
+ void GFX_Stop()
+ {
+ 	if (sdl.draw.updating_framebuffer) {
+@@ -2433,6 +2493,13 @@
+ 		log_window_event("SDL: Window has been minimized");
+ 
+ 		apply_inactive_settings();
++#if defined(__ossys__)
++		// (Out of sight on OSSys: iconised, another workspace, a hidden tab.)
++		if (OSSYS_PauseWhenHidden()) {
++			GFX_OssysPause(true);
++			return true;
++		}
++#endif
+ 		return false;
+ 
+ 	case SDL_WINDOWEVENT_MAXIMIZED:
+@@ -2576,6 +2643,12 @@
+ 	}
+ 
+ 	while (SDL_PollEvent(&event)) {
++#if defined(__ossys__)
++		// (The DOS menu's: its choices, and what opens it.)
++		if (OSSYS_HandleEvent(event)) {
++			continue;
++		}
++#endif
+ #if C_DEBUGGER
+ 		if (is_debugger_event(event)) {
+ 			pdc_event_queue.push(event);
+--- a/src/gui/mapper.cpp
++++ b/src/gui/mapper.cpp
+@@ -2554,6 +2554,21 @@
+ 	LOG_MSG("MAPPER: Loaded default key bindings");
+ }
+ 
++#if defined(__ossys__)
++// OSSys: a handler run by its name ("hand_mute"), as its key would, for the DOS menu (ossys_front.cpp).
++bool MAPPER_OssysRun(const char* name)
++{
++	for (const auto& handler_event : handlergroup) {
++		if (strcmp(handler_event->GetName(), name) == 0) {
++			handler_event->Active(true);
++			handler_event->Active(false);
++			return true;
++		}
++	}
++	return false;
++}
++#endif
++
+ void MAPPER_AddHandler(MAPPER_Handler *handler,
+                        SDL_Scancode key,
+                        uint32_t mods,
+--- a/src/gui/render/render.cpp
++++ b/src/gui/render/render.cpp
+@@ -2960,8 +2960,14 @@
+ 	                  "Dec Stretch");
+ 
+ 	MAPPER_AddHandler(reload_shader,
++#if defined(__ossys__)
++	                  // (OSSys: no shaders to reload, and Ctrl-F2 is a DOS program's key.)
++	                  SDL_SCANCODE_UNKNOWN,
++	                  0,
++#else
+ 	                  SDL_SCANCODE_F2,
+ 	                  PRIMARY_MOD,
++#endif
+ 	                  "reloadshader",
+ 	                  "Reload Shader");
+ 

@@ -8,6 +8,8 @@ DOSBox Staging 0.83.0 for OSSys: OSSys's front end (ossys_front.cpp, which the r
 - src/gui/sdl_gui.cpp: a screen that cannot hold the pointer leaves the mouse free, with a warning, rather than
   ending the emulator; and OSSys is a desktop (Staging looks for XDG's variables, which OSSys does not set, and
   without them holds the pointer from the start and never runs the mouse seamless).
+- src/dosbox.cpp: the version, in the DOS prompt's banner, VER and the title, reads "0.83.0 (OSSys)" (the release's
+  archive has no commit of Staging's to name).
 
 --- a/src/gui/sdl_gui.cpp
 +++ b/src/gui/sdl_gui.cpp
@@ -30,6 +32,21 @@ DOSBox Staging 0.83.0 for OSSys: OSSys's front end (ossys_front.cpp, which the r
  		       requested_capture ? "putting the mouse into"
  		                         : "taking the mouse out of");
  	}
+--- a/src/dosbox.cpp
++++ b/src/dosbox.cpp
+@@ -403,7 +403,12 @@
+ 
+ const char* DOSBOX_GetDetailedVersion() noexcept
+ {
++#if defined(__ossys__)
++	// (OSSys: the build named by where it runs, rather than by a commit of Staging's, which the release has not got.)
++	static constexpr char version[] = DOSBOX_VERSION " (OSSys)";
++#else
+ 	static constexpr char version[] = DOSBOX_VERSION " (" BUILD_GIT_HASH ")";
++#endif
+ 	return version;
+ }
+ 
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -26,6 +26,7 @@

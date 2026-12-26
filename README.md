@@ -45,7 +45,36 @@ the program's folder as C:, the program run with its arguments, and the window
 closed when it ends. A 16-bit or 32-bit Windows program is refused, saying so,
 with status 126. With no file (`dosbox` alone) it gives the DOS prompt, in
 `~/DOS` when that folder exists (Staging then mounts `~/DOS/drives/c` as C:).
-Nothing here makes `~/DOS`.
+
+On the desktop (stage 3, the base's ADR 0125): the window takes the desktop's
+keys while it has the keyboard (F12, Ctrl-F2, Ctrl-Alt-arrows go to DOS; the
+window switcher and Shift-Ctrl-F12 stay the desktop's: `TakeDesktopKeys` in
+`ossys_front.cpp`, one line to turn it round); the DOS menu, the desktop's own,
+opens on a menu click with Ctrl held or the Menu key (Pause, Capture the mouse,
+Send keys, Speed, Paste as typing, Mute, Screenshot, Quit); emulation and sound
+pause while the window cannot be seen (`patches/0003-desktop-menu-and-pause.patch`).
+`!Boot` (installed as `/usr/systems/dos/!Boot`, the manifest's `desktop.start`)
+gives the Filer DOS's pictures for `.exe`, `.com` and `.bat` files.
+
+Files and images (stage 5a): a DOSBox configuration (`dosbox.conf`, or a
+directory `!Name` holding one, which the Filer shows as DOS's application) runs
+from its folder; a CD image (`.cue`, `.iso`) is D:, a floppy's (`.ima`, or an
+`.img` of 2.88 MB at most) A:, beside the machine folder's C:; a larger `.img`
+is C:; a folder is C:. `.iso` and `.img` come by the Filer's Open with DOS
+(the manifest's `desktop.open-with`). A program in a folder DOS may not write
+to keeps its writes in `~/DOS/Saves/<the folder's name>`, an overlay on C:
+(`patches/0004-files-and-images.patch`). A disc image or folder dropped on a
+DOS window is mounted in that machine.
+
+Sound (stage 4): Staging's mixer goes through SDL's OSS driver to `/dev/dsp`,
+which since the base's 26 Dec 2026 change holds what it buffers to the two
+fragments SDL asks for (the base's ADR 0018, its note), about 21 ms here.
+General MIDI goes by the MPU-401 to FluidSynth with the system's soundfont.
+
+The application `apps/Utilities/!DOS` (the group's, as `/usr/systems/dos` is)
+gives the prompt in the machine folder `~/DOS`, which it makes the first time:
+`drives/c` (C:), a commented `dosbox.conf`, `Saves`, `Captures`, `ROMs` and
+`SoundFonts`.
 
 Where things are is set in one place each: the program's path is the
 manifest's `program` (the recipe installs everything under the directory above
@@ -78,7 +107,14 @@ built there:
 bytes by the test, run from bash, its batch file writing into the folder; what
 the confinement keeps from it; a Windows program refused; the personality
 refused when turned off and to a user outside the group. `tests/dos.spec.ts`
-(Chromium): a DOS window opens and shows the prompt.
+(Chromium): a DOS window opens and shows the prompt; a batch file
+double-clicked in the Filer, drawn with DOS's sprite, records the keys DOS is
+given (F12 and Ctrl-F2 reach it, the switcher's does not, the DOS menu's Send
+keys does); `!DOS` makes the machine folder, and iconised, emulation pauses;
+a floppy's image opened by Open with DOS is A:, and a folder dropped on the
+window D:. `tests/dos.test.ts` also opens images (made by Staging's MAKEIMG and,
+for a CD, by the test) and an application directory, each with its drives, and
+keeps a program's writes into a read-only folder in `~/DOS/Saves`.
 
 ## What the user supplies
 

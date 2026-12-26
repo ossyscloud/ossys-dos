@@ -1,0 +1,34 @@
+#!/bin/sh
+# !Run for DOS: the DOS prompt, in a window of its own, in the machine folder ~/DOS, whose drives/c is drive C:. The
+# first time, it makes the machine folder: drives/c, dosbox.conf (this machine's settings, read after OSSys's own),
+# Saves, Captures (screenshots: the DOS menu's Screenshot), ROMs (the Roland MT-32's, which are the user's own) and
+# SoundFonts.
+machine="${HOME:-/home}/DOS"
+if [ ! -d "$machine" ]; then
+  mkdir -p "$machine/drives/c" "$machine/Saves" "$machine/Captures" "$machine/ROMs" "$machine/SoundFonts" || exit 1
+  cat > "$machine/dosbox.conf" <<CONF
+# This machine's settings for DOSBox Staging, read after OSSys's own (/usr/systems/dos/dosbox-ossys.conf): a setting
+# here wins over OSSys's. Staging's manual describes each one. drives/c beside this file is drive C:.
+#
+# [cpu]
+# cpu_cycles = 3000
+# cpu_cycles_protected = 25000
+#
+# [mouse]
+# mouse_capture = seamless
+#
+# [midi]
+# mididevice = fluidsynth
+# (Or mt32, with the Roland MT-32's ROMs, which are your own, in ROMs beside this file.)
+#
+# [fluidsynth]
+# soundfont = $machine/SoundFonts/yours.sf2
+#
+# [mt32]
+# romdir = $machine/ROMs
+#
+# [autoexec]
+# (DOS commands run at each start, one to a line.)
+CONF
+fi
+exec /usr/systems/dos/bin/dosbox --ossys-open

@@ -9,7 +9,9 @@
   "ports": [
     "dosbox-staging"
   ],
-  "apps": [],
+  "apps": [
+    "Utilities/!DOS"
+  ],
   "bundles": [],
   "iconsets": [],
   "image-groups": {
@@ -20,6 +22,11 @@
       "public": [
         "doc/"
       ]
+    },
+    "apps/Utilities/!DOS": {
+      "group": "dos",
+      "from": "systems/dos-apps/Utilities/!DOS",
+      "mode": "0750"
     }
   },
   "tests": [

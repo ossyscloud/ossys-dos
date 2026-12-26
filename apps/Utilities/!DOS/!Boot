@@ -1,0 +1,5 @@
+#!/bin/sh
+# !Boot for DOS: its sprite, its own, and its name on the icon bar. The application is the group dos's, as
+# /usr/systems/dos is (a directory of the image for the group, which nobody else sees), so its picture comes with it.
+filer sprites "$APP/!Sprites"
+filer barname "DOS"
