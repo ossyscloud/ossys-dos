@@ -26,8 +26,11 @@ personalities"). This component's manifest is
   and starts it as `/usr/systems/dos/bin/dosbox --ossys-open <file>
   [arguments]`, from bash (`./HELLO.COM`), from execve and posix_spawn, and
   by a double-click in the Filer;
-- the program, `/usr/systems/dos/bin/dosbox`, is marked as the confined
-  personality `dos`'s, and so is held to the manifest's reach: the process,
+- the program, `/usr/systems/dos/bin/dosbox`, is marked as the personality
+  `dos`'s. It reaches what OSSys's own programs do unless the user has chosen
+  to confine MS-DOS programs (Configure ▸ System, "MS-DOS programs: confine
+  its programs"; the base's ADR 0138). Confined, it is held to the manifest's
+  reach: the process,
   Wimp, audio and personalities interfaces; `/home` and `/tmp` to read and
   write (`/home/!Boot` read-only, as for every confined personality),
   `/usr/systems/dos` and `/usr/share/soundfonts` to read; no other programs,
@@ -35,7 +38,17 @@ personalities"). This component's manifest is
 - `/usr/systems/dos` (the program, its resources and OSSys's settings) is the
   group `dos`'s, for its members alone (`component.json`'s `image-groups`): a
   user outside it is told "MS-DOS programs are for members of the group dos".
-  Configure ▸ System ▸ Personalities turns it off.
+  Configure ▸ System ▸ Personalities turns it off;
+- confined, what the user opens with DOS or drops on its window outside that reach (a
+  host folder mounted elsewhere, `/apps`, the computer's files in
+  `/host/dropped`) is lent to it for as long as it runs (the base's ADR 0136):
+  Open with DOS lends a folder itself and an image's folder, a double-click of
+  a program or image its folder (the file alone in the root of a mount), a
+  drop each path dropped,
+  read-write where the place may be written. The front end needs nothing for
+  it: it opens the path it is given, and a lent folder DOS may not write to
+  keeps its writes in `~/DOS/Saves` as any other does. Tasks shows the loans
+  ("dosbox (DOS), lent /host/games").
 
 The front end (`ports/dosbox-staging/src/ossys_front.cpp`) turns
 `--ossys-open` into DOSBox Staging's command line: OSSys's settings

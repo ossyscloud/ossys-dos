@@ -1,7 +1,7 @@
 {
   "name": "dos",
   "title": "MS-DOS programs",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "kind": "confined",
   "group": "dos",
   "program": "/usr/systems/dos/bin/dosbox",
@@ -28,5 +28,5 @@
     "extensions": ["exe", "com", "bat"],
     "open-with": ["iso", "img", "ima", "cue", "folder"]
   },
-  "note": "MS-DOS programs (.exe and .com files, and batch files, .bat), DOSBox configurations (dosbox.conf) and disc images (.cue, .ima; .iso and .img by Open with DOS), each in a window of its own: a whole PC, emulated by DOSBox Staging, confined to your home folder and /tmp. The program and its resources are in /usr/systems/dos, for the group dos."
+  "note": "MS-DOS programs (.exe and .com files, and batch files, .bat), DOSBox configurations (dosbox.conf) and disc images (.cue, .ima; .iso and .img by Open with DOS), each in a window of its own: a whole PC, emulated by DOSBox Staging. It reaches what your other programs do, unless you choose to confine it (Configure ▸ System): then only your home folder, /tmp, and what you open with it or drop on its window. The program and its resources are in /usr/systems/dos, for the group dos."
 }

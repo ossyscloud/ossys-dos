@@ -71,7 +71,9 @@ describe.skipIf(!inImage)("MS-DOS programs, started by DOSBox Staging from the i
   let dir = "";
   const run = (args: string[], img?: string): Promise<{ code: number; text: string }> =>
     new Promise((done) => {
-      execFile("node", [main, "run", "--no-cache", ...(img ? ["--image", img] : []), "--mount", `${dir}:/tmp/d`,
+      // (As a user who chose to confine MS-DOS programs, Configure ▸ System (the base's ADR 0138): these tests are of what
+      // confinement leaves DOSBox. Unconfined, /home/!Boot may be written, so nothing goes to ~/DOS/Saves, and MOUNT reaches any folder.)
+      execFile("node", [main, "run", "--no-cache", ...(img ? ["--image", img] : []), "--option", "personalities.confined=dos", "--mount", `${dir}:/tmp/d`,
         "--env", "SDL_VIDEODRIVER=dummy", "--env", "SDL_AUDIODRIVER=dummy", ...args], { timeout: 180_000 }, (e, stdout, stderr) =>
         done({ code: e ? (typeof e.code === "number" ? e.code : -1) : 0, text: stdout + stderr }));
     });

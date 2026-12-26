@@ -34,6 +34,10 @@
 //
 // Any other command line is Staging's own, unchanged.
 //
+// A file or folder outside the personality's reach that the user opened with DOS, or dropped on its window, is lent
+// to this process by OSSys (the base's ADR 0136) before it is named here: nothing in this file asks for it, and a
+// lent folder DOS may not write to has its writes kept in ~/DOS/Saves as any other.
+//
 // The DOS menu, the desktop's own menu drawn by OSSys and not inside the guest, opens on a menu click with Ctrl held
 // (a plain menu click is the DOS program's right button) and on the keyboard's Menu key: Pause, Capture the mouse,
 // Send keys (the keys a browser or the computer keeps from a page), Speed, Paste as typing, Mute, Screenshot, Quit.
