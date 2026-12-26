@@ -10,7 +10,8 @@
     "dosbox-staging"
   ],
   "apps": [
-    "Utilities/!DOS"
+    "Utilities/!DOS",
+    "Utilities/!Win31"
   ],
   "bundles": [],
   "iconsets": [],
@@ -27,10 +28,16 @@
       "group": "dos",
       "from": "systems/dos-apps/Utilities/!DOS",
       "mode": "0750"
+    },
+    "apps/Utilities/!Win31": {
+      "group": "dos",
+      "from": "systems/dos-apps/Utilities/!Win31",
+      "mode": "0750"
     }
   },
   "tests": [
     "tests/dos.test.ts",
-    "tests/dos.spec.ts"
+    "tests/dos.spec.ts",
+    "tests/win31.spec.ts"
   ]
 }

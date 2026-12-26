@@ -40,10 +40,13 @@ personalities"). This component's manifest is
 The front end (`ports/dosbox-staging/src/ossys_front.cpp`) turns
 `--ossys-open` into DOSBox Staging's command line: OSSys's settings
 (`/usr/systems/dos/dosbox-ossys.conf`), then the machine folder's
-`~/DOS/dosbox.conf` if there is one, then a `dosbox.conf` beside the program;
-the program's folder as C:, the program run with its arguments, and the window
-closed when it ends. A 16-bit or 32-bit Windows program is refused, saying so,
-with status 126. With no file (`dosbox` alone) it gives the DOS prompt, in
+`~/DOS/dosbox.conf` if there is one, then a `dosbox.conf` beside the program,
+each later one winning (that last given as a `--conf` too, with
+`--nolocalconf`, since Staging would otherwise read it first); the program's
+folder as C:, the program run with its arguments, and the window closed when it
+ends. A 32-bit Windows program is refused, saying so, with status 126, and so
+is a 16-bit one where there is no Windows 3.1 machine. With no file (`dosbox`
+alone) it gives the DOS prompt, in
 `~/DOS` when that folder exists (Staging then mounts `~/DOS/drives/c` as C:).
 
 On the desktop (stage 3, the base's ADR 0125): the window takes the desktop's
@@ -75,6 +78,21 @@ The application `apps/Utilities/!DOS` (the group's, as `/usr/systems/dos` is)
 gives the prompt in the machine folder `~/DOS`, which it makes the first time:
 `drives/c` (C:), a commented `dosbox.conf`, `Saves`, `Captures`, `ROMs` and
 `SoundFonts`.
+
+Windows 3.1 (stage 7, the base's ADR 0126): `apps/Utilities/!Win31` makes the
+machine `~/DOS/Windows` from the user's own installed Windows disc image (a PC
+hard disc's image with Windows in C:\WINDOWS: a raw `.img`, a RISC OS DOSDisc
+file, a fixed-size `.vhd`), copied there as `Windows.img` or used where it is
+(its file `disc` names which), and starts it: `dosbox --ossys-windows`, which
+mounts the disc as C: (its geometry from its partition table where Staging
+cannot work it out, and `patches/0005-mount-geometry.patch` so that MOUNT takes
+the geometry options at all) and runs WIN under Staging's own DOS. A 16-bit
+Windows program (`NE`) opened runs in that machine, its folder as the next
+free drive (E:, since the machine's `drives/d` is D:, for drivers' files). The
+seamless mouse is VBMOUSE.DRV of VBADOS 0.67 (GPL-2.0-or-later, the released
+binary checked by SHA-256, with the release's source in
+`/usr/systems/dos/doc/vbados`), which !Win31 installs into the machine's copy
+only when the user says so (`!Run --mouse`), saying what it changed.
 
 Where things are is set in one place each: the program's path is the
 manifest's `program` (the recipe installs everything under the directory above
@@ -115,11 +133,17 @@ a floppy's image opened by Open with DOS is A:, and a folder dropped on the
 window D:. `tests/dos.test.ts` also opens images (made by Staging's MAKEIMG and,
 for a CD, by the test) and an application directory, each with its drives, and
 keeps a program's writes into a read-only folder in `~/DOS/Saves`.
+`tests/win31.spec.ts` (Chromium) needs the owner's Windows disc image, named by
+`OSSYS_WIN31_MEDIA`, and is skipped without it: the image uploaded into /home,
+!Win31's first run, and Program Manager used to start Notepad, which saves a
+file, before Windows is left.
 
 ## What the user supplies
 
 DOS programs, games and their data, the Roland MT-32's ROMs and any other
-soundfont are the user's own, never in this repository or the image.
+soundfont are the user's own, never in this repository or the image. So are
+Windows 3.1 (an installed disc image, for !Win31) and any driver for it that is
+Microsoft's, Creative's or S3's (`/apps/Docs/Windows31.html` says which).
 
 ## Corresponding source
 

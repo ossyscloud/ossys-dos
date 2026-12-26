@@ -13,7 +13,14 @@
 #   /apps/Utilities/!DOS                 the application (the component's apps/), the DOS prompt in the machine folder
 #                                        ~/DOS, which it makes the first time: the group's too, staged in
 #                                        .cache/ports/systems/dos-apps
-#   /usr/systems/dos/doc/                the licences, the SOURCE note, this recipe and OSSys's changes
+#   /apps/Utilities/!Win31               the application that makes and starts the Windows 3.1 machine ~/DOS/Windows from
+#                                        the user's own installed Windows disc image (ADR 0126): the group's too
+#   /usr/systems/dos/win31/              VBMOUSE.DRV and its OEMSETUP.INF, VBADOS 0.67's Windows 3.x mouse driver (by
+#                                        Javier S. Pedro, GPL-2.0-or-later), the release's binary checked by SHA-256 and
+#                                        not built here (that needs Open Watcom); !Win31 installs it into the machine's
+#                                        copy of the user's Windows when asked
+#   /usr/systems/dos/doc/                the licences, the SOURCE note, this recipe and OSSys's changes; doc/vbados,
+#                                        VBADOS's licence, its SOURCE note and the source archive of the same release
 #   /usr/lib/personalities/dos.json      the manifest (personality.json beside this file), in out/ for everyone, as
 #                                        every manifest is: the Personalities module shows it only to the group's members
 #
@@ -52,8 +59,9 @@ work="$repo/.cache/dos"
 jobs="${DOSBOX_JOBS:-6}"
 up_to_date dosbox-staging "$repo/.cache/sysroot-threads/.built-from" "$here"/patches/*.patch "$here"/src/* "$here/personality.json" \
   "$here/dosbox-ossys.conf" "$here/!Boot/!Boot" "$here/!Boot/!Sprites"/* "$here/../../apps/Utilities/!DOS/!Boot" "$here/../../apps/Utilities/!DOS/!Run" "$here/../../apps/Utilities/!DOS/!Sprites"/* \
+  "$here/../../apps/Utilities/!Win31"/!{Boot,Run,RunImage.py} "$here/../../apps/Utilities/!Win31/!Sprites"/* \
   "$dev"/lib/lib{SDL2,SDL2_image,png16,z,fluidsynth,mt32emu,iir_static,speexdsp,opusfile,opus,ogg}.a \
-  && [ -f "$stage/bin/dosbox" ] && [ -f "$out/usr/lib/personalities/dos.json" ] && exit 0
+  && [ -f "$stage/bin/dosbox" ] && [ -f "$stage/win31/VBMOUSE.DRV" ] && [ -f "$out/usr/lib/personalities/dos.json" ] && exit 0
 command -v cmake >/dev/null && command -v ninja >/dev/null || { echo "port: dosbox-staging: needs cmake and ninja (scripts/setup-dev.sh installs them)" >&2; exit 1; }
 
 # --- The sources: the release (GitHub's archive of the tag), OSSys's patches, and the front end. ---
@@ -165,7 +173,8 @@ install -m 644 "$here/dosbox-ossys.conf" "$stage/dosbox-ossys.conf"
 cp -R "$here/!Boot" "$stage/!Boot"
 # The application (the component's apps/Utilities/!DOS), the group's as the tree it opens.
 rm -rf "$ports/systems/dos-apps" && mkdir -p "$ports/systems/dos-apps/Utilities"
-cp -R "$here/../../apps/Utilities/!DOS" "$ports/systems/dos-apps/Utilities/"
+cp -R "$here/../../apps/Utilities/!DOS" "$here/../../apps/Utilities/!Win31" "$ports/systems/dos-apps/Utilities/"
+rm -rf "$ports/systems/dos-apps/Utilities/!Win31/__pycache__"
 install -D -m 644 "$here/personality.json" "$out/usr/lib/personalities/dos.json"
 
 # The licences, the note, this recipe and OSSys's changes.
@@ -217,6 +226,43 @@ OSSys's toolchains/ports or a component's ports:
   libc++, libc++abi and libunwind of LLVM (Apache-2.0 WITH LLVM-exception);
   musl $musl, the C library, with OSSys's port to wasm32, threaded (MIT: libraries/musl.COPYRIGHT);
   compiler-rt's builtins, from LLVM (Apache-2.0 WITH LLVM-exception).
+EOT
+
+# --- VBMOUSE.DRV, VBADOS's Windows 3.x mouse driver: the released binary (not built: that needs Open Watcom), with
+# the source archive of the same release beside its licence. VBMOUSE.DRV uses Staging's absolute INT 33h extension.
+vbados=0.67
+vzip="$ports/vbados_0_67.zip" vsrc="$ports/vbados-$vbados.tar.gz"
+[ -f "$vzip" ] || curl -fsSL -o "$vzip" "https://depot.javispedro.com/vbox/vbados/releases/vbados_0_67.zip"
+echo "824d74731d719ff4c8ca7914f6f93e554812fca3a9ef8c44317c1da728184d27  $vzip" | sha256sum -c - >/dev/null
+[ -f "$vsrc" ] || curl -fsSL -o "$vsrc" "https://git.javispedro.com/cgit/vbados.git/snapshot/vbados-0.67.tar.gz"
+echo "ad93163858a943b2f75e4ecde2839a06c7341fe90f11503508f860d74c2e0cf7  $vsrc" | sha256sum -c - >/dev/null
+mkdir -p "$stage/win31" "$stage/doc/vbados"
+python3 -I -c '
+import sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+for name in ("VBMOUSE.DRV", "OEMSETUP.INF"):
+    open(sys.argv[2] + "/" + name, "wb").write(z.read(name))' "$vzip" "$stage/win31"
+echo "6d55493289a71fc99e99f8f8cce9232b74bdeac9ac85abc4724a2381900f7c72  $stage/win31/VBMOUSE.DRV" | sha256sum -c - >/dev/null
+tar -xzOf "$vsrc" "vbados-$vbados/COPYING" > "$stage/doc/vbados/COPYING"
+install -m 644 "$vsrc" "$stage/doc/vbados/"
+cat > "$stage/doc/vbados/SOURCE" <<EOT
+VBMOUSE.DRV and OEMSETUP.INF ($prefix/win31) are VBADOS $vbados's Windows 3.x mouse driver and its setup file:
+  VBMouse - win16 mouse driver. Copyright (C) 2022 Javier S. Pedro.
+It is free software under the GNU General Public License, version 2 or (at your option) any later version (COPYING,
+here). OSSys ships the project's released binary unchanged and does not build it (it is built with Open Watcom):
+
+  The release's binaries:  https://depot.javispedro.com/vbox/vbados/releases/vbados_0_67.zip
+                           SHA-256 824d74731d719ff4c8ca7914f6f93e554812fca3a9ef8c44317c1da728184d27
+                           (VBMOUSE.DRV in it: SHA-256 6d55493289a71fc99e99f8f8cce9232b74bdeac9ac85abc4724a2381900f7c72)
+  Its source (the tag v$vbados): vbados-$vbados.tar.gz, here, from
+                           https://git.javispedro.com/cgit/vbados.git/snapshot/vbados-$vbados.tar.gz
+                           SHA-256 ad93163858a943b2f75e4ecde2839a06c7341fe90f11503508f860d74c2e0cf7
+                           (its vboxdev.h, which the Windows driver does not use, is Oracle's, under the MIT licence
+                           written at its top; its nls/ tables are under the Unicode licence in nls/license.txt)
+
+OSSys's !Win31 (/apps/Utilities/!Win31, the component ossys-dos's) copies VBMOUSE.DRV into the user's own Windows when
+the user asks, and sets SYSTEM.INI as OEMSETUP.INF's entry says; components/ossys-dos/ports/dosbox-staging/build.sh
+fetches and checks both archives.
 EOT
 mark_built dosbox-staging
 echo "port: dosbox-staging $version -> $program (staged in $stage): $(( $(stat -c %s "$stage/bin/dosbox") / 1024 )) KiB, resources $(du -sk "$stage/resources" | cut -f1) KiB"

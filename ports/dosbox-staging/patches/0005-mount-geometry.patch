@@ -1,0 +1,25 @@
+DOSBox Staging 0.83.0 for OSSys: a hard disc's image with its geometry given.
+- src/dos/programs/mount.cpp: MOUNT reads its image paths (ProcessPaths) before the geometry options (ParseGeometry),
+  so `-size 512,17,12,958` or `-chs 958,12,17` were taken as two more images, and the mount failed ("Can't create
+  drive from file") after the first had mounted. A disc image whose size is not a whole number of 16-head, 63-sector
+  cylinders needs its geometry given (an installed Windows 3.1's disc, as a RISC OS DOSDisc file, among them), so
+  the options and their values are passed over there.
+
+--- a/src/dos/programs/mount.cpp
++++ b/src/dos/programs/mount.cpp
+@@ -1011,6 +1011,15 @@
+ 		std::string cur_arg = "";
+ 
+ 		while (cmd->FindCommand(arg_idx++, cur_arg)) {
++#if defined(__ossys__)
++			// (The geometry options are read after the paths, by
++			// ParseGeometry: neither they nor their values are images.)
++			if (iequals(cur_arg, "-size") || iequals(cur_arg, "-chs") ||
++			    iequals(cur_arg, "-freesize")) {
++				++arg_idx;
++				continue;
++			}
++#endif
+ 
+ 			// Expand ~, then apply relative path logic
+ 			cur_arg = ApplyRelativePath(resolve_home(cur_arg).string(),

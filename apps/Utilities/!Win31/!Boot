@@ -1,0 +1,5 @@
+#!/bin/sh
+# !Boot for Win31: its sprite, its own, and its name on the icon bar. The application is the group dos's, as
+# /usr/systems/dos is, so its picture comes with it.
+filer sprites "$APP/!Sprites"
+filer barname "Windows 3.1"

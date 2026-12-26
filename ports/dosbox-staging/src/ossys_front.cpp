@@ -8,18 +8,23 @@
 // and the !DOS application, or someone at a shell, as `dosbox --ossys-open` or plain `dosbox`. What it does:
 //
 //   - the configuration is OSSys's (dosbox-ossys.conf beside the program's directory), then the machine folder's
-//     dosbox.conf if there is one, then the program's folder's own dosbox.conf (Staging's local configuration); no
-//     primary configuration is made or read in ~/.config;
+//     dosbox.conf if there is one, then the program's folder's own dosbox.conf, each later one winning (that last
+//     is given as a --conf too: Staging would read a working directory's dosbox.conf first, so that the others
+//     overrode it); no primary configuration is made or read in ~/.config;
 //   - an MS-DOS program (.exe, .com) or batch file (.bat) runs with its folder as C: (Staging's own handling of a
 //     program on its command line, which leaves when it ends), with its arguments; a folder DOS may not write to
 //     (a game in a read-only place) has its writes kept in ~/DOS/Saves/<folder's name>, an overlay on C:;
 //   - a DOSBox configuration (a file named dosbox.conf or ending so, or an application directory holding one: the
 //     Filer runs its dosbox.conf) runs from its folder, whose drives/ Staging mounts;
 //   - a CD image (.iso, .cue) is D: and a floppy image (.ima, or an .img of 2.88 MB at most) A:, beside the machine
-//     folder's C:; a larger .img is a hard disc's, C:; a folder is C: (with its writes kept so where DOS may not
-//     write);
-//   - a 16-bit Windows program (NE) or a 32-bit Windows one (PE) is refused, saying so, with status 126 (MZ, LE and
-//     LX programs run: DOS extenders such as DOS/4GW put LE programs behind an MZ stub);
+//     folder's C:; a larger .img is a hard disc's, C: (its geometry from its partition table where Staging cannot
+//     work it out); a folder is C: (with its writes kept so where DOS may not write);
+//   - a 16-bit Windows program (NE) runs in the Windows 3.1 machine (~/DOS/Windows, which !Win31 makes, ADR 0126)
+//     where there is one, its folder as the first free drive from D:, and is refused, saying so, with status 126 where there is none; a 32-bit
+//     Windows one (PE) is refused so (MZ, LE and LX programs run: DOS extenders such as DOS/4GW put LE programs
+//     behind an MZ stub);
+//   - `dosbox --ossys-windows [<program> [arguments]]` (!Win31) starts that Windows 3.1 machine: its disc image as C:
+//     and WIN, the window closed when Windows ends;
 //   - with no file, the DOS prompt, in the machine folder when there is one (Staging mounts its drives/c as C:);
 //   - Staging's information lines are not written to standard error (only errors are), so that a program the Filer
 //     starts opens no console unless something goes wrong;
@@ -55,6 +60,7 @@
 #include "audio/mixer.h"
 #include "config/setup.h"
 #include "dos/dos.h"
+#include "dos/dos_windows.h"
 #include "dos/programs/mount.h"
 #include "gui/clipboard.h"
 #include "gui/common.h"
@@ -83,6 +89,9 @@ constexpr bool PauseWhenHidden = true;
 #endif
 // The machine folder, in the home directory (decision 6 of the plan): its dosbox.conf, and drives/c as C:.
 constexpr const char* MachineFolder = "DOS";
+// The Windows 3.1 machine, in the machine folder (ADR 0126): its `disc` names the disc image Windows is installed on
+// (a path, or a name in this folder), and its dosbox.conf is that machine's settings. !Win31 makes it.
+constexpr const char* WindowsFolder = "Windows";
 
 bool quiet = false;
 
@@ -166,6 +175,120 @@ std::string saves_for(const std::filesystem::path& folder)
 	return std::filesystem::is_directory(saves, ec) ? saves.string() : "";
 }
 
+// MOUNT's geometry for a hard disc's image: "" where Staging works it out itself (an image of whole cylinders of 16
+// heads and 63 sectors), else " -size 512,<sectors>,<heads>,<cylinders>" from the first partition's entry in its
+// master boot record (where that partition ends says the heads and sectors a cylinder; the size, how many
+// cylinders). An installed machine's disc, a RISC OS DOSDisc file among them, is seldom of Staging's shape. A fixed
+// .vhd is a raw image with a footer of 512 bytes, which the division leaves out.
+std::string hdd_geometry(const std::filesystem::path& file)
+{
+	std::error_code ec;
+	const auto size = std::filesystem::file_size(file, ec);
+	if (ec || size % (512 * 16 * 63) == 0) {
+		return "";
+	}
+	std::ifstream in(file, std::ios::binary);
+	unsigned char mbr[512] = {};
+	if (!in.read(reinterpret_cast<char*>(mbr), sizeof mbr) || mbr[510] != 0x55 || mbr[511] != 0xaa) {
+		return "";
+	}
+	for (int entry = 0; entry < 4; ++entry) {
+		const unsigned char* p = mbr + 446 + 16 * entry;
+		const unsigned long sectors_in = p[12] | (p[13] << 8) | (p[14] << 16) | (static_cast<unsigned long>(p[15]) << 24);
+		if (sectors_in == 0) {
+			continue;
+		}
+		const unsigned heads = p[5] + 1u, sectors = p[6] & 0x3fu;
+		if (sectors == 0) {
+			return "";
+		}
+		const auto cylinders = size / (512u * heads * sectors);
+		return " -size 512," + std::to_string(sectors) + "," + std::to_string(heads) + "," + std::to_string(cylinders);
+	}
+	return "";
+}
+
+// The Windows 3.1 machine's disc image, as its `disc` file names it, or "" when there is no such machine.
+std::filesystem::path windows_disc()
+{
+	const auto folder = home() / MachineFolder / WindowsFolder;
+	std::ifstream in(folder / "disc");
+	std::string line = {};
+	std::getline(in, line);
+	while (!line.empty() && std::isspace(static_cast<unsigned char>(line.back()))) {
+		line.pop_back();
+	}
+	if (line.empty()) {
+		return {};
+	}
+	std::filesystem::path disc(line);
+	if (disc.is_relative()) {
+		disc = folder / disc;
+	}
+	std::error_code ec;
+	return std::filesystem::is_regular_file(disc, ec) ? disc : std::filesystem::path();
+}
+
+// A DOS name (8.3) for a file name, or "" if it has none of its own (Staging would make one up, which Windows would
+// then need to be told).
+std::string dos_name(const std::string& name)
+{
+	const auto dot = name.rfind('.');
+	const auto stem = name.substr(0, dot), ext = dot == std::string::npos ? std::string() : name.substr(dot + 1);
+	if (stem.empty() || stem.size() > 8 || ext.size() > 3) {
+		return "";
+	}
+	std::string upper = {};
+	for (size_t i = 0; i < name.size(); ++i) {
+		const auto c = name[i];
+		if (std::strchr(" +,;=[]\"*?<>|", c) || (c == '.' && i != dot)) {
+			return "";
+		}
+		upper += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+	}
+	return upper;
+}
+
+// The Windows 3.1 machine started: its folder's dosbox.conf read last, the disc image as C:, a Windows program's folder
+// as the first free drive from D:, and WIN run with the program and its arguments, the window closed when Windows ends. (The machine folder's
+// dosbox.conf, given before, still counts: this machine's settings come after it.)
+void start_windows(std::vector<std::string>& out, const std::filesystem::path& disc, const std::filesystem::path& program,
+                   const std::vector<std::string>& args)
+{
+	const auto folder = home() / MachineFolder / WindowsFolder;
+	out.emplace_back("--working-dir");
+	out.emplace_back(folder.string());
+	std::error_code ec;
+	if (std::filesystem::is_regular_file(folder / "dosbox.conf", ec)) {
+		out.emplace_back("--conf");
+		out.emplace_back((folder / "dosbox.conf").string());
+	}
+	const auto c = [&out](const std::string& line) {
+		out.emplace_back("-c");
+		out.emplace_back(line);
+	};
+	c("@mount c " + in_quotes(disc) + " -t hdd" + hdd_geometry(disc) + " >NUL");
+	std::string win = "@win";
+	if (!program.empty()) {
+		// (The first letter from D: that the machine's own drives/ does not give: Staging mounts drives/d as D:, and
+		// so on, which is where the user puts files for Windows' Setup and Control Panel.)
+		char letter = 'D';
+		while (letter < 'Z' && (std::filesystem::is_directory(folder / "drives" / std::string(1, static_cast<char>(letter + 32)), ec) ||
+		                        std::filesystem::is_directory(folder / "drives" / std::string(1, letter), ec))) {
+			++letter;
+		}
+		c(std::string("@mount ") + letter + " " + in_quotes(program.parent_path()) + " >NUL");
+		win += std::string(" ") + letter + ":\\" + dos_name(program.filename().string());
+		for (const auto& arg : args) {
+			win += " " + arg;
+		}
+	}
+	c("@c:");
+	c("@cd \\windows");
+	c(win);
+	c("@exit");
+}
+
 } // namespace
 
 bool OSSYS_Quiet()
@@ -181,9 +304,15 @@ std::string OSSYS_Overlay()
 std::vector<std::string> OSSYS_FrontEnd(int argc, char* argv[])
 {
 	std::vector<std::string> args(argv, argv + argc);
-	const bool open = argc >= 2 && std::strcmp(argv[1], "--ossys-open") == 0;
+	const bool windows = argc >= 2 && std::strcmp(argv[1], "--ossys-windows") == 0;
+	const bool open = windows || (argc >= 2 && std::strcmp(argv[1], "--ossys-open") == 0);
 	if (!open && argc != 1) {
 		return args;
+	}
+	const auto disc = windows_disc();
+	if (windows && disc.empty()) {
+		std::fprintf(stderr, "Windows 3.1 is not set up here: !Win31 (Apps ▸ Utilities) sets it up from your own Windows disc image\n");
+		std::exit(1);
 	}
 	quiet = true;
 	// The video driver fits the picture to the window, scaled, as the window is resized; and the window takes the
@@ -193,7 +322,9 @@ std::vector<std::string> OSSYS_FrontEnd(int argc, char* argv[])
 		setenv("SDL_OSSYS_CAPTURE_KEYS", "1", 0);
 	}
 
-	std::vector<std::string> out = {args[0], "--noprimaryconf"};
+	// (Staging reads a working directory's dosbox.conf before the --conf files, so that OSSys's settings would win over
+	// it: it is given as the last --conf instead, where there is one to read.)
+	std::vector<std::string> out = {args[0], "--noprimaryconf", "--nolocalconf"};
 	out.emplace_back("--conf");
 	out.emplace_back(OSSYS_DOS_PREFIX "/dosbox-ossys.conf");
 	std::error_code ec;
@@ -206,6 +337,16 @@ std::vector<std::string> OSSYS_FrontEnd(int argc, char* argv[])
 	if (std::filesystem::is_directory(machine / "Captures", ec)) {
 		out.emplace_back("--set");
 		out.emplace_back("capture_dir=" + (machine / "Captures").string());
+	}
+
+	if (windows) {
+		const auto program = argc >= 3 ? std::filesystem::absolute(argv[2], ec) : std::filesystem::path();
+		if (!program.empty() && dos_name(program.filename().string()).empty()) {
+			std::fprintf(stderr, "%s: Windows 3.1 needs a DOS name for it (eight letters, a dot and three)\n", argv[2]);
+			std::exit(126);
+		}
+		start_windows(out, disc, program, std::vector<std::string>(args.begin() + std::min(argc, 3), args.end()));
+		return out;
 	}
 
 	if (argc <= 2) {
@@ -224,6 +365,13 @@ std::vector<std::string> OSSYS_FrontEnd(int argc, char* argv[])
 			out.emplace_back(line);
 		}
 	};
+	// A folder's own dosbox.conf, read last (not the machine folder's, given already).
+	const auto beside = [&](const std::filesystem::path& folder) {
+		if (folder != machine && std::filesystem::is_regular_file(folder / "dosbox.conf", ec)) {
+			out.emplace_back("--conf");
+			out.emplace_back((folder / "dosbox.conf").string());
+		}
+	};
 	// The prompt in the machine folder (C: its drives/c), for an image beside it.
 	const auto in_machine = [&]() {
 		if (std::filesystem::is_directory(machine, ec)) {
@@ -239,19 +387,18 @@ std::vector<std::string> OSSYS_FrontEnd(int argc, char* argv[])
 	}
 	const auto name = lower(conf.filename().string());
 	if (name.size() >= 11 && name.ends_with("dosbox.conf") && std::filesystem::is_regular_file(conf, ec)) {
-		// (One named dosbox.conf, in the working directory, is Staging's own local configuration.)
+		// (Its folder is the working directory, whose drives/ Staging mounts.)
 		out.emplace_back("--working-dir");
 		out.emplace_back(conf.parent_path().string());
-		if (conf.filename() != "dosbox.conf") {
-			out.emplace_back("--conf");
-			out.emplace_back(conf.string());
-		}
+		out.emplace_back("--conf");
+		out.emplace_back(conf.string());
 		return out;
 	}
 	if (std::filesystem::is_directory(file, ec)) {
 		// A folder: C:, its writes kept apart where DOS may not write there.
 		out.emplace_back("--working-dir");
 		out.emplace_back(file.string());
+		beside(file);
 		out.emplace_back(file.string());
 		if (const auto saves = saves_for(file); !saves.empty()) {
 			commands({"@mount c " + in_quotes(saves) + " -t overlay >NUL"});
@@ -277,7 +424,8 @@ std::vector<std::string> OSSYS_FrontEnd(int argc, char* argv[])
 			// (A hard disc's image is C:, so the machine folder's drives/c is not mounted: its own folder is the working one.)
 			out.emplace_back("--working-dir");
 			out.emplace_back(file.parent_path().string());
-			commands({"@mount c " + in_quotes(file) + " -t hdd", "@c:"});
+			beside(file.parent_path());
+			commands({"@mount c " + in_quotes(file) + " -t hdd" + hdd_geometry(file), "@c:"});
 		}
 		return out;
 	}
@@ -288,19 +436,29 @@ std::vector<std::string> OSSYS_FrontEnd(int argc, char* argv[])
 		std::exit(126);
 	}
 	if (kind == "NE") {
-		std::fprintf(stderr, "%s: a 16-bit Windows program: it needs Windows 3.1, which is not set up here\n", argv[2]);
-		std::exit(126);
+		// Into the Windows 3.1 machine, where there is one and the program has a DOS name.
+		if (disc.empty()) {
+			std::fprintf(stderr, "%s: a 16-bit Windows program: it needs Windows 3.1, which !Win31 (Apps ▸ Utilities) sets up from your own Windows disc image\n", argv[2]);
+			std::exit(126);
+		}
+		if (dos_name(file.filename().string()).empty()) {
+			std::fprintf(stderr, "%s: Windows 3.1 needs a DOS name for it (eight letters, a dot and three)\n", argv[2]);
+			std::exit(126);
+		}
+		start_windows(out, disc, file, std::vector<std::string>(args.begin() + 3, args.end()));
+		return out;
 	}
 	if (!std::filesystem::is_regular_file(file, ec)) {
 		std::fprintf(stderr, "%s: %s\n", argv[2], std::strerror(ENOENT));
 		std::exit(127);
 	}
-	// Its folder is the working directory, so that a dosbox.conf beside it is read; Staging mounts the folder as C:,
+	// Its folder is the working directory, and a dosbox.conf beside it is read last; Staging mounts the folder as C:,
 	// runs the program with what follows it as its arguments, and leaves when it ends. Where DOS may not write there,
 	// its writes go to the machine folder's Saves (an overlay Staging's AUTOEXEC.BAT mounts on C:, patches/0004).
 	overlay = saves_for(file.parent_path());
 	out.emplace_back("--working-dir");
 	out.emplace_back(file.parent_path().string());
+	beside(file.parent_path());
 	out.emplace_back(file.string());
 	for (int i = 3; i < argc; ++i) {
 		out.emplace_back(argv[i]);
@@ -323,6 +481,10 @@ const std::vector<SentKeys> sent_keys = {
         {"Alt-Esc", {KBD_leftalt, KBD_esc}},
         {"Ctrl-Esc", {KBD_leftctrl, KBD_esc}},
         {"Alt-F4", {KBD_leftalt, KBD_f4}},
+        // (Windows 3.1's window menu, which a computer may keep for its own; and a DOS window's full screen there,
+        // which Staging's own keys take for its full screen.)
+        {"Alt-Space", {KBD_leftalt, KBD_space}},
+        {"Alt-Enter", {KBD_leftalt, KBD_enter}},
         {"Ctrl-W", {KBD_leftctrl, KBD_w}},
         {"Ctrl-T", {KBD_leftctrl, KBD_t}},
         {"Ctrl-N", {KBD_leftctrl, KBD_n}},
@@ -404,8 +566,73 @@ uint16_t bios_key(const unsigned char c)
 	return c;
 }
 
+// A character as a key of the US layout and whether Shift goes with it (KBD_NONE for one it has not), for a guest
+// that reads the keyboard itself rather than the BIOS's buffer: Windows 3.1.
+std::pair<KBD_KEYS, bool> us_key(const unsigned char c)
+{
+	static const char* const rows[]     = {"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"};
+	static const KBD_KEYS firsts[]      = {KBD_1, KBD_q, KBD_a, KBD_z};
+	static const char shifted_digits[]  = "!@#$%^&*()";
+	static const struct { char plain, shifted; KBD_KEYS key; } others[] = {
+	        {'`', '~', KBD_grave},          {'-', '_', KBD_minus},          {'=', '+', KBD_equals},
+	        {'[', '{', KBD_leftbracket},    {']', '}', KBD_rightbracket},   {'\\', '|', KBD_backslash},
+	        {';', ':', KBD_semicolon},      {'\'', '"', KBD_quote},         {',', '<', KBD_comma},
+	        {'.', '>', KBD_period},         {'/', '?', KBD_slash},
+	};
+	if (c == '\n') {
+		return {KBD_enter, false};
+	}
+	if (c == '\t') {
+		return {KBD_tab, false};
+	}
+	if (c == ' ') {
+		return {KBD_space, false};
+	}
+	const auto lower = static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
+	for (int r = 0; r < 4; ++r) {
+		if (const char* at = lower ? std::strchr(rows[r], lower) : nullptr) {
+			return {static_cast<KBD_KEYS>(firsts[r] + (at - rows[r])), c >= 'A' && c <= 'Z'};
+		}
+	}
+	if (const char* at = c ? std::strchr(shifted_digits, c) : nullptr) {
+		return {static_cast<KBD_KEYS>(KBD_1 + (at - shifted_digits)), true};
+	}
+	for (const auto& o : others) {
+		if (c == static_cast<unsigned char>(o.plain) || c == static_cast<unsigned char>(o.shifted)) {
+			return {o.key, c == static_cast<unsigned char>(o.shifted)};
+		}
+	}
+	return {KBD_NONE, false};
+}
+
 void paste_some(uint32_t)
 {
+	// Under Windows the BIOS's buffer is not read: the keys themselves, one every 30 ms.
+	if (WINDOWS_IsStarted()) {
+		while (pasted < pasting.size()) {
+			const auto c = static_cast<unsigned char>(pasting[pasted++]);
+			if (c == '\r' && pasted < pasting.size() && pasting[pasted] == '\n') {
+				continue;
+			}
+			const auto [key, shift] = us_key(c == '\r' ? '\n' : c);
+			if (key == KBD_NONE) {
+				continue;
+			}
+			if (shift) {
+				KEYBOARD_AddKey(KBD_leftshift, true);
+			}
+			KEYBOARD_AddKey(key, true);
+			KEYBOARD_AddKey(key, false);
+			if (shift) {
+				KEYBOARD_AddKey(KBD_leftshift, false);
+			}
+			PIC_AddEvent(paste_some, 30.0);
+			return;
+		}
+		pasting.clear();
+		pasted = 0;
+		return;
+	}
 	while (pasted < pasting.size()) {
 		auto c = static_cast<unsigned char>(pasting[pasted]);
 		if (c == '\r') {
@@ -464,7 +691,7 @@ void mount_dropped(const std::filesystem::path& path)
 		type   = " -t floppy";
 	} else if (ext == ".img") {
 		letter = free_drive('C');
-		type   = " -t hdd";
+		type   = " -t hdd" + hdd_geometry(path);
 	}
 	if (!letter) {
 		return;

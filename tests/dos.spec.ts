@@ -96,6 +96,8 @@ test("a batch file from the Filer: DOS has F12 and Ctrl-F2, not the switcher's k
   await page.keyboard.press("Escape");
   // (Gone once DOSBox has ended: its title changes back first.)
   await expect(page.locator('.window[data-kind="canvas"]')).toHaveCount(0, { timeout: 60_000 });
+  // (The window itself goes a moment after its picture: only the Filer's two are left.)
+  await expect(page.locator(".window")).toHaveCount(2);
   const t2 = await openTerminal(page);
   expect((await sh(page, t2, "od -An -tx1 /home/dos3/KEYS.TXT")).trim()).toBe("86 5f 85");
 });

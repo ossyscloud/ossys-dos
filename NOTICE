@@ -7,8 +7,9 @@ front end (ports/dosbox-staging/src/ossys_front.cpp and ossys_front.h), the
 personality's manifest (ports/dosbox-staging/personality.json), OSSys's
 settings (ports/dosbox-staging/dosbox-ossys.conf), the desktop's files
 (ports/dosbox-staging/!Boot, with its pictures, drawn for OSSys), the
-application apps/Utilities/!DOS (with its picture, drawn for OSSys), the
-tests, component.json, this NOTICE and README.md.
+applications apps/Utilities/!DOS and apps/Utilities/!Win31 (with their
+pictures, drawn for OSSys), the tests, component.json, this NOTICE and
+README.md.
 
     Copyright (c) 2026, Nick Brown
 
@@ -42,11 +43,25 @@ program's own, and those of the libraries it links in). The base's licences
 recipe reads this list into /usr/share/doc/SOURCES.json and the Source code
 page; a recipe missing from it stops that recipe.
 
-    dosbox-staging    GPL-2.0-or-later; FluidSynth, libmt32emu LGPL-2.1-or-later; SpeexDSP, Opus, opusfile BSD-3-Clause; iir1 MIT; asio BSL-1.0
+    dosbox-staging    GPL-2.0-or-later; FluidSynth, libmt32emu LGPL-2.1-or-later; SpeexDSP, Opus, opusfile BSD-3-Clause; iir1 MIT; asio BSL-1.0; VBMOUSE.DRV (VBADOS) GPL-2.0-or-later
+
+
+VBMOUSE.DRV and OEMSETUP.INF, installed in /usr/systems/dos/win31
+    VBADOS 0.67's Windows 3.x mouse driver, by Javier S. Pedro (Copyright (C)
+    2022 Javier S. Pedro), under the GNU General Public License, version 2 or
+    (at your option) any later version. The recipe fetches the project's
+    released binary (checked by SHA-256, not rebuilt: it is built with Open
+    Watcom) and the source archive of the same release, which the image
+    carries in /usr/systems/dos/doc/vbados with the licence (COPYING) and a
+    SOURCE note. The archive's vboxdev.h, which this driver does not use, is
+    Oracle's under the MIT licence written at its top, kept as it is; its nls/
+    tables are under the Unicode licence in nls/license.txt.
 
 
 Others' work not kept here
 
 Game data, ROMs (the Roland MT-32's among them), operating systems and other
 DOS software that is not freely redistributable are never in this repository
-or the image: each user supplies their own.
+or the image: each user supplies their own. So is Windows 3.1, and any
+display or sound driver for it that is Microsoft's, Creative's or S3's:
+!Win31 uses the user's own installed Windows disc image.

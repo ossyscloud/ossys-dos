@@ -1,0 +1,15 @@
+#!/bin/sh
+# !Run for Win31: Windows 3.1 from the user's own installed Windows disc image, in DOSBox Staging (the component
+# ossys-dos, ADR 0126). The machine is ~/DOS/Windows: `disc` names the disc image (Windows.img beside it, a copy, or
+# the image where it is), and dosbox.conf is that machine's settings. Once it is there, Windows starts at once (a
+# Windows program given starts in it); the first time, with a disc image given, and with --setup or --mouse,
+# !RunImage.py asks what to do.
+machine="${HOME:-/home}/DOS/Windows"
+case "$1" in
+  --setup|--mouse) exec /bin/python "$APP/!RunImage.py" "$@" ;;
+  # (A disc image dropped on !Win31, or given: set up with it; a program given runs in Windows.)
+  *.[eE][xX][eE]|"") ;;
+  *) exec /bin/python "$APP/!RunImage.py" --setup "$@" ;;
+esac
+[ -f "$machine/disc" ] && exec /usr/systems/dos/bin/dosbox --ossys-windows "$@"
+exec /bin/python "$APP/!RunImage.py" "$@"
