@@ -1,0 +1,135 @@
+DOSBox Staging 0.83.0 for OSSys: building it for WebAssembly (wasm32) with ossys-cc.
+- CMakeLists.txt: wasm32 is a processor, with only the interpreting cores (no dynamic core can run where code
+  cannot be written and jumped to); OpenGL and MT32Emu looked for only where they are built; ALSA an option.
+- src/libs/zmbv: plain zlib where zlib-ng is not there (the configured value is always defined, as 0 or 1).
+- src/gui/CMakeLists.txt: OpenGL linked only where it is built; glad, a loader alone, always (the shader code
+  includes its header either way).
+- src/dos: no physical CD drives (OSSys has no CD-ROM ioctls); images and folders still mount as CDs.
+- src/libs/whereami: WebAssembly has no return address to find a module by.
+
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -308,6 +308,15 @@
+   set(C_FPU_X86          OFF)
+   set(C_UNALIGNED_MEMORY OFF)
+ 
++elseif (CMAKE_SYSTEM_PROCESSOR STREQUAL "wasm32")
++
++  # WebAssembly (OSSys): no dynamic core can run, since code cannot be written and jumped to; the
++  # interpreting cores (normal, simple, full, prefetch) all can. Unaligned loads are allowed.
++  set(C_DYNAMIC_X86      OFF)
++  set(C_DYNREC           OFF)
++  set(C_FPU_X86          OFF)
++  set(C_UNALIGNED_MEMORY ON)
++
+ else()
+   message(FATAL_ERROR "Unknown processor ${CMAKE_SYSTEM_PROCESSOR}")
+ endif()
+@@ -402,7 +411,10 @@
+ set(C_CORESERVICES   "${DOSBOX_PLATFORM_MACOS}")
+ 
+ # Linux
+-set(C_ALSA "${DOSBOX_PLATFORM_LINUX}")
++option(OPT_ALSA "Use ALSA for MIDI on Linux" ON)
++if (OPT_ALSA)
++  set(C_ALSA "${DOSBOX_PLATFORM_LINUX}")
++endif()
+ 
+ # Windows
+ if (DOSBOX_PLATFORM_WINDOWS)
+@@ -461,8 +473,12 @@
+ find_package(SDL2_image CONFIG REQUIRED)
+ find_package(iir REQUIRED)
+ find_package(PNG REQUIRED)
+-find_package(OpenGL REQUIRED)
+-find_package(MT32Emu REQUIRED)
++if (OPT_OPENGL)
++  find_package(OpenGL REQUIRED)
++endif()
++if (OPT_MT32EMU)
++  find_package(MT32Emu REQUIRED)
++endif()
+ find_package(FluidSynth REQUIRED CONFIG)
+ if (C_ALSA)
+   find_package(ALSA REQUIRED)
+--- a/src/dos/cdrom.h
++++ b/src/dos/cdrom.h
+@@ -401,7 +401,7 @@
+ 	bool is_paused                 = false;
+ };
+ 
+-#if defined (LINUX)
++#if defined (LINUX) && !defined(__ossys__)
+ class CDROM_Interface_Ioctl : public CDROM_Interface_Physical {
+ public:
+ 	~CDROM_Interface_Ioctl() override;
+--- a/src/dos/cdrom_ioctl_linux.cpp
++++ b/src/dos/cdrom_ioctl_linux.cpp
+@@ -8,7 +8,7 @@
+ #include "utils/string_utils.h"
+ #include "misc/support.h"
+ 
+-#if defined(LINUX)
++#if defined(LINUX) && !defined(__ossys__)
+ #include <fcntl.h>
+ #include <limits.h>
+ #include <linux/cdrom.h>
+--- a/src/dos/dos_mscdex.cpp
++++ b/src/dos/dos_mscdex.cpp
+@@ -279,7 +279,7 @@
+ 		}
+ 	}
+ 
+-#if defined(LINUX)
++#if defined(LINUX) && !defined(__ossys__)
+ 	if (auto cdrom_interface = std::make_unique<CDROM_Interface_Ioctl>();
+ 	    cdrom_interface->SetDevice(path)) {
+ 		return cdrom_interface;
+--- a/src/gui/CMakeLists.txt
++++ b/src/gui/CMakeLists.txt
+@@ -17,5 +17,5 @@
+ )
+ 
+ target_link_libraries(libdosboxcommon PRIVATE
+-  OpenGL::GL
+-  $<IF:$<BOOL:${C_OPENGL}>,libglad,>)
++  $<$<BOOL:${C_OPENGL}>:OpenGL::GL>
++  libglad)
+--- a/src/libs/whereami/whereami.c
++++ b/src/libs/whereami/whereami.c
+@@ -49,6 +49,8 @@
+ 
+ #if defined(_MSC_VER)
+ #define WAI_RETURN_ADDRESS() _ReturnAddress()
++#elif defined(__wasm__)
++#define WAI_RETURN_ADDRESS() 0
+ #elif defined(__GNUC__)
+ #define WAI_RETURN_ADDRESS() __builtin_extract_return_addr(__builtin_return_address(0))
+ #else
+--- a/src/libs/zmbv/CMakeLists.txt
++++ b/src/libs/zmbv/CMakeLists.txt
+@@ -1,6 +1,11 @@
+ add_library(zmbv STATIC zmbv.cpp)
+ 
+-pkg_check_modules(ZLIB_NG REQUIRED IMPORTED_TARGET zlib-ng)
++pkg_check_modules(ZLIB_NG IMPORTED_TARGET zlib-ng)
+ 
+ target_include_directories(zmbv PUBLIC ..)
+-target_link_libraries(zmbv PRIVATE PkgConfig::ZLIB_NG)
++if (ZLIB_NG_FOUND)
++  target_link_libraries(zmbv PRIVATE PkgConfig::ZLIB_NG)
++else()
++  find_package(ZLIB REQUIRED)
++  target_link_libraries(zmbv PRIVATE ZLIB::ZLIB)
++endif()
+--- a/src/libs/zmbv/zmbv.h
++++ b/src/libs/zmbv/zmbv.h
+@@ -9,7 +9,7 @@
+ 
+ #include "dosbox_config.h"
+ 
+-#if defined(C_SYSTEM_ZLIB_NG)
++#if C_SYSTEM_ZLIB_NG
+ #include <zlib-ng.h>
+ #define deflateInit2 zng_deflateInit2
+ #define deflateReset zng_deflateReset

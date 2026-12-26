@@ -1,0 +1,130 @@
+DOSBox Staging 0.83.0 for OSSys: OSSys's front end (ossys_front.cpp, which the recipe puts into src/misc).
+- src/main.cpp: the command line as the front end makes it; Staging's information lines kept from standard
+  error when the front end says so (a program the Filer starts then opens no console unless something fails).
+- src/shell/autoexec.cpp: a program or batch file named on the command line gets the words after it as its
+  arguments.
+- src/misc/support.cpp: the program's own directory, where /proc/self/exe cannot be read (a confined program
+  does not see /proc), is the one OSSys installs it in.
+- src/gui/sdl_gui.cpp: a screen that cannot hold the pointer leaves the mouse free, with a warning, rather than
+  ending the emulator; and OSSys is a desktop (Staging looks for XDG's variables, which OSSys does not set, and
+  without them holds the pointer from the start and never runs the mouse seamless).
+
+--- a/src/gui/sdl_gui.cpp
++++ b/src/gui/sdl_gui.cpp
+@@ -114,6 +114,9 @@
+ // Detects if we're running within a desktop environment (or window manager).
+ bool GFX_HaveDesktopEnvironment()
+ {
++#if defined(__ossys__)
++	return true;
++#endif
+ // On BSD and Linux, it's possible that the user is running directly on the
+ // console without a windowing environment. For example, SDL can directly
+ // interface with the host's OpenGL/GLES drivers, the console's frame buffer, or
+@@ -1066,7 +1069,7 @@
+ 	if (SDL_SetRelativeMouseMode(param) != 0) {
+ 		SDL_ShowCursor(SDL_ENABLE);
+ 
+-		E_Exit("SDL: Error %s relative mode",
++		LOG_WARNING("SDL: Error %s relative mode",
+ 		       requested_capture ? "putting the mouse into"
+ 		                         : "taking the mouse out of");
+ 	}
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -26,6 +26,7 @@
+ #include "gui/mapper.h"
+ #include "gui/render/render.h"
+ #include "misc/cross.h"
++#include "misc/ossys_front.h"
+ #include "shell/command_line.h"
+ #include "shell/shell.h"
+ #include "utils/checks.h"
+@@ -334,6 +335,9 @@
+ 	// to perform a clean shutdown.
+ 	loguru::Options options = {};
+ 	options.signal_options.sigterm = false;
++	if (OSSYS_Quiet()) {
++		loguru::g_stderr_verbosity = loguru::Verbosity_ERROR;
++	}
+ 	loguru::init(argc, argv, options);
+ }
+ 
+@@ -543,6 +547,16 @@
+ 
+ int main(int argc, char* argv[])
+ {
++	// OSSys: the command line as the front end makes it (ossys_front.cpp).
++	auto ossys_args = OSSYS_FrontEnd(argc, argv);
++	std::vector<char*> ossys_argv = {};
++	for (auto& arg : ossys_args) {
++		ossys_argv.push_back(arg.data());
++	}
++	ossys_argv.push_back(nullptr);
++	argc = static_cast<int>(ossys_args.size());
++	argv = ossys_argv.data();
++
+ 	// Ensure we perform SDL cleanup and restore console settings at exit
+ 	atexit(quit_func);
+ 
+--- a/src/misc/CMakeLists.txt
++++ b/src/misc/CMakeLists.txt
+@@ -15,6 +15,7 @@
+   iso_locale_codes.cpp
+   messages_adjust.cpp
+   messages_po_entry.cpp
++  ossys_front.cpp
+   rwqueue.cpp
+   support.cpp
+   unicode.cpp
+--- a/src/misc/support.cpp
++++ b/src/misc/support.cpp
+@@ -262,6 +262,12 @@
+ 
+ 	if (exe_path.empty()) {
+ 		int length = wai_getExecutablePath(nullptr, 0, nullptr);
++#if defined(OSSYS_DOS_PREFIX)
++		if (length <= 0) {
++			exe_path = std_fs::path(OSSYS_DOS_PREFIX) / "bin";
++			return exe_path;
++		}
++#endif
+ 
+ 		std::string s;
+ 		s.resize(check_cast<uint16_t>(length));
+--- a/src/shell/autoexec.cpp
++++ b/src/shell/autoexec.cpp
+@@ -338,6 +338,15 @@
+ 	std::string cdrom_images      = {};
+ 
+ 	unsigned int index = 1;
++	// (OSSys: the words after a program, as its arguments.)
++	const auto following = [&cmdline](unsigned int from) {
++		std::string words = {};
++		std::string word  = {};
++		while (cmdline->FindCommand(from++, word)) {
++			words += " " + word;
++		}
++		return words;
++	};
+ 	while (cmdline->FindCommand(index++, argument)) {
+ 		if (argument.starts_with("-")) {
+ 			LOG_WARNING("CONFIG: Illegal command line switch '%s'",
+@@ -373,7 +382,7 @@
+ 			ReMountDirAsDriveC(path.parent_path().string());
+ 			// BATch files are called else exit will not work
+ 			AddLine(Placement::CommandsAfterAutoexecSection,
+-			        CmdCall + path.filename().string());
++			        CmdCall + path.filename().string() + following(index));
+ 			has_dir_or_command = true;
+ 			break;
+ 		}
+@@ -399,7 +408,7 @@
+ 		// Consider argument as executable
+ 		ReMountDirAsDriveC(path.parent_path().string());
+ 		AddLine(Placement::CommandsAfterAutoexecSection,
+-		        path.filename().string());
++		        path.filename().string() + following(index));
+ 		has_dir_or_command = true;
+ 		break;
+ 	}

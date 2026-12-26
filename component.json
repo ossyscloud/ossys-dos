@@ -1,0 +1,29 @@
+{
+  "name": "ossys-dos",
+  "licence": "GPL-2.0-or-later",
+  "required": false,
+  "needs": [
+    "ossys",
+    "ossys-lgpl"
+  ],
+  "ports": [
+    "dosbox-staging"
+  ],
+  "apps": [],
+  "bundles": [],
+  "iconsets": [],
+  "image-groups": {
+    "usr/systems/dos": {
+      "group": "dos",
+      "from": "systems/dos",
+      "mode": "0750",
+      "public": [
+        "doc/"
+      ]
+    }
+  },
+  "tests": [
+    "tests/dos.test.ts",
+    "tests/dos.spec.ts"
+  ]
+}

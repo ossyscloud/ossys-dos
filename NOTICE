@@ -1,0 +1,50 @@
+ossys-dos: which files are under which licence
+
+Everything here that is OSSys's own work is under the GNU General Public
+License, version 2 or (at your option) any later version (GPL-2.0-or-later),
+whose full text is LICENSE: the recipe (ports/dosbox-staging/build.sh), the
+front end (ports/dosbox-staging/src/ossys_front.cpp and ossys_front.h), the
+personality's manifest (ports/dosbox-staging/personality.json), OSSys's
+settings (ports/dosbox-staging/dosbox-ossys.conf), the tests,
+component.json, this NOTICE and README.md.
+
+    Copyright (c) 2026, Nick Brown
+
+    This is free software: you can redistribute it and/or modify it under
+    the terms of the GNU General Public License, version 2 or (at your
+    option) any later version, as published by the Free Software
+    Foundation. It is distributed in the hope that it will be useful, but
+    WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+    Public License for more details.
+
+DOSBox Staging's own sources are not kept here: the recipe fetches its
+release by URL and checks it by SHA-256. The image carries its licence and a
+SOURCE note in /usr/systems/dos/doc. That release, with this repository's
+files at the commit the base pins and the base's build scripts, is the
+corresponding source of the program built from it; README.md, "Corresponding
+source", says how it is to be offered with it.
+
+
+Files under a program's licence, by recipe
+
+ports/dosbox-staging/patches/*.patch, src/ossys_front.cpp, src/ossys_front.h
+    Changes to DOSBox Staging and a file compiled into it: GPL-2.0-or-later,
+    as DOSBox Staging (the same licence as the component's own files).
+
+
+Programs' licences, by recipe
+
+The licence of what each recipe here builds, as the image carries it (the
+program's own, and those of the libraries it links in). The base's licences
+recipe reads this list into /usr/share/doc/SOURCES.json and the Source code
+page; a recipe missing from it stops that recipe.
+
+    dosbox-staging    GPL-2.0-or-later; FluidSynth, libmt32emu LGPL-2.1-or-later; SpeexDSP, Opus, opusfile BSD-3-Clause; iir1 MIT; asio BSL-1.0
+
+
+Others' work not kept here
+
+Game data, ROMs (the Roland MT-32's among them), operating systems and other
+DOS software that is not freely redistributable are never in this repository
+or the image: each user supplies their own.
