@@ -187,3 +187,50 @@ test("with cycles = max a DOS program has the machine's speed, not the least", a
   const passes = Number((await sh(page, term, "cd /home/dos7 && ./SIEVE.COM >/dev/null 2>&1; od -An -tu4 -N4 R.BIN", 120_000)).trim());
   expect(passes).toBeGreaterThan(150);
 });
+
+// MOUSE.COM: in mode 12h (640 by 480), then 13h (320 by 200), then 3 (text), resets the mouse driver (INT 33h) and waits
+// for five presses of the left button, keeping where the driver says each was (function 5); then writes the thirty
+// words to M.BIN in its folder.
+const MOUSE = "vkoBv1QBrDz/dCEw5M0QMcDNM70FALgFADHbzTMJ23T1iciridCrTXXs69q0PDHJuk4BzSGJw7RAuTwAulQBzSG0Ps0huABMzSESEwP/TS5CSU4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+test("the DOS picture at its own size, shown 4:3 by the desktop: the mouse is where the pointer is in every mode", async ({ page }) => {
+  test.setTimeout(240_000);
+  await boot(page);
+  const term = await openTerminal(page);
+  const there = await sh(page, term, "test -x /usr/systems/dos/bin/dosbox && echo yes || echo no");
+  test.skip(there.trim() !== "yes", "DOSBox Staging is not in this image");
+  await sh(page, term, `rm -rf /home/dos8 && mkdir /home/dos8 && echo ${MOUSE} | base64 -d > /home/dos8/MOUSE.COM && chmod 755 /home/dos8/MOUSE.COM && echo made`);
+  // (In a shell of its own, so that this one says nothing when it ends.)
+  await sh(page, term, "(cd /home/dos8 && ./MOUSE.COM >/dev/null 2>&1 &); echo started");
+  const win = dosWindow(page, /MOUSE/i);
+  await expect(win).toBeVisible({ timeout: 120_000 });
+  const canvas = win.locator("canvas");
+  const shown = () => canvas.evaluate((c) => [(c as HTMLCanvasElement).width, (c as HTMLCanvasElement).height, c.clientWidth, c.clientHeight]);
+  // The corners (a little way in: the adjust size icon lies over the very corner) and the middle, as parts of the picture.
+  const places: [number, number][] = [[0.05, 0.05], [0.95, 0.05], [0.5, 0.5], [0.05, 0.95], [0.95, 0.95]];
+  const sizes: number[][] = [];
+  // (Mode 12h is 480 lines and mode 13h 400, 200 doubled; the text mode that follows is 400 too, and is given a moment.)
+  for (const lines of [480, 400, 0]) {
+    if (lines) await expect.poll(async () => (await shown())[1], { timeout: 60_000 }).toBe(lines);
+    await page.waitForTimeout(lines ? 700 : 1500);
+    sizes.push(await shown());
+    const box = (await canvas.boundingBox())!;
+    for (const [fx, fy] of places) {
+      // (Held a moment: a press let go at once can be over before DOS's driver is told.)
+      await page.mouse.move(box.x + box.width * fx, box.y + box.height * fy);
+      await page.mouse.down();
+      await page.waitForTimeout(80);
+      await page.mouse.up();
+      await page.waitForTimeout(250);
+    }
+  }
+  await expect(page.locator('.window[data-kind="canvas"]')).toHaveCount(0, { timeout: 60_000 });
+  // The canvas was the DOS picture's own size in each mode (the desktop scaled it), in a window that stayed 4:3.
+  expect(sizes.map((s) => s[0]! * s[1]! < 800 * 600 && Math.abs(s[2]! / s[3]! - 4 / 3) < 0.01 && s[2]! === sizes[0]![2])).toEqual([true, true, true]);
+  await term.getByRole("textbox", { name: "Terminal input" }).focus();
+  const words = (await sh(page, term, "od -An -v -tu2 /home/dos8/M.BIN")).trim().split(/\s+/).map(Number);
+  expect(words).toHaveLength(30);
+  // The driver's own coordinates: 640 by 480 in mode 12h, 640 by 200 in mode 13h and in text (there in steps of 8).
+  const off = [480, 200, 200].flatMap((h, m) => places.map(([fx, fy], i) => [Math.abs(words[(m * 5 + i) * 2]! - fx * 640), Math.abs(words[(m * 5 + i) * 2 + 1]! - fy * h)]));
+  expect(off.every(([dx, dy], i) => dx! <= 8 && dy! <= (i < 10 ? 4 : 8)), JSON.stringify({ words, sizes })).toBe(true);
+});

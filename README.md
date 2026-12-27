@@ -87,9 +87,17 @@ which since the base's 26 Dec 2026 change holds what it buffers to the two
 fragments SDL asks for (the base's ADR 0018, its note), about 21 ms here.
 General MIDI goes by the MPU-401 to FluidSynth with the system's soundfont.
 
-The picture and speed (27 Dec 2026): Staging draws through SDL's software
-renderer into a window of 800 by 600, which the desktop scales to the size the
-user gives it (`SDL_OSSYS_FIT`). A frame is presented only when it changed
+The picture and speed (27 Dec 2026): Staging hands each frame that changed to
+the desktop at the DOS picture's own size (640 by 400 for mode 13h and text,
+640 by 480, ...), and the desktop scales it to the window the user has, in the
+shape Staging's own draw rectangle has: 4 to 3, or square pixels with `aspect
+= false`; smoothed with `output = texture`, sharp with `output = texturenb`
+(`patches/0008-the-dos-picture-at-its-own-size.patch`, over the base's
+`SDL_OSSYS_PresentPicture`; the base's ADR 0154). The window keeps its size
+when DOS changes mode. SDL's software renderer, which stretched every frame to
+an 800 by 600 window on the emulation's thread, is used only for a capture of
+the window's picture, or with `SDL_OSSYS_PICTURE=0` in the environment (the
+picture as it was before, to compare). A frame is presented only when it changed
 (`patches/0007-present-what-changed.patch`: Staging otherwise stretches and
 pushes all 70 frames a second, changed or not), and a present never waits for
 the screen (`SDL_OSSYS_PACE=0`, set by the front end: the wait once made

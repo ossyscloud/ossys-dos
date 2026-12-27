@@ -1,0 +1,143 @@
+DOSBox Staging 0.83.0 for OSSys: the DOS picture is shown at its own size, and the desktop scales it.
+- src/gui/render/sdl_renderer.cpp, sdl_renderer.h: with the software renderer every frame that changed was stretched
+  to the window (bilinear, on the emulation's thread) and the window's pixels copied to the desktop: a third of that
+  thread when the whole screen changes each frame. OSSys's SDL shows a picture of the program's own size in a window
+  (SDL_OSSYS_PresentPicture, SDL_ossys.h), scaled by the page: PresentFrame gives it the last frame as it is, with
+  the viewport (the draw rectangle Staging works out, which has the aspect the configuration asks for) as where the
+  picture stands, so 320x200 and 720x400 are shown 4:3, or with square pixels for `aspect = false`, smoothed for
+  `output = texture` and sharp for `texturenb`. The window keeps the user's size when DOS changes mode, and Staging's
+  own idea of its window, and so its mouse arithmetic, is untouched. The texture is filled only when it is drawn:
+  for a capture of the window's picture, or where the desktop cannot show pictures (an older one, or
+  SDL_OSSYS_PICTURE=0), when everything is as before.
+
+--- a/src/gui/render/sdl_renderer.cpp
++++ b/src/gui/render/sdl_renderer.cpp
+@@ -11,6 +11,10 @@
+ #include "utils/checks.h"
+ #include "utils/math_utils.h"
+ 
++#if defined(__ossys__)
++#include <SDL_ossys.h>
++#endif
++
+ CHECK_NARROWING();
+ 
+ static constexpr uint32_t SdlPixelFormat = SDL_PIXELFORMAT_ARGB8888;
+@@ -178,6 +182,7 @@
+ 	}
+ #if defined(__ossys__)
+ 	present_needed = true;
++	viewport_px    = sdl_draw_rect_px;
+ #endif
+ }
+ 
+@@ -335,17 +340,55 @@
+ 	last_framebuf.UnlockSurface();
+ 
+ 	if (last_framebuf_dirty) {
++#if defined(__ossys__)
++		// (The texture is filled when it is to be drawn: PresentFrame.)
++		present_needed = true;
++		texture_stale  = true;
++#else
+ 		SDL_UpdateTexture(texture,
+ 		                  nullptr, // entire texture
+ 		                  last_framebuf.surface->pixels,
+ 		                  last_framebuf.surface->pitch);
++#endif
+ 
+ 		last_framebuf_dirty = false;
++	}
++}
++
+ #if defined(__ossys__)
+-		present_needed = true;
+-#endif
++// OSSys: the last frame as it is, at the DOS picture's own size, for the desktop to scale to the window: no stretch
++// here and no copy of the window's pixels. The viewport (the draw rectangle, which has the aspect the configuration
++// gives) says where in the window the picture stands, in the window's points: that is its shape, and where the mouse
++// is told to be. Smoothed for `output = texture`, sharp for `texturenb`. False if the desktop cannot.
++bool SdlRenderer::PresentPicture()
++{
++	int w = 0, h = 0, w_px = 0, h_px = 0;
++	SDL_GetWindowSize(window, &w, &h);
++	SDL_GetWindowSizeInPixels(window, &w_px, &h_px);
++
++	if (picture_refused || !last_framebuf.surface || w_px <= 0 || h_px <= 0 ||
++	    viewport_px.w <= 0 || viewport_px.h <= 0) {
++		return false;
+ 	}
++	const SDL_Rect where = {viewport_px.x * w / w_px,
++	                        viewport_px.y * h / h_px,
++	                        std::max(1, viewport_px.w * w / w_px),
++	                        std::max(1, viewport_px.h * h / h_px)};
++
++	picture_refused = SDL_OSSYS_PresentPicture(
++	                          window,
++	                          last_framebuf.surface->pixels,
++	                          last_framebuf.surface->w,
++	                          last_framebuf.surface->h,
++	                          last_framebuf.surface->pitch,
++	                          SdlPixelFormat,
++	                          &where,
++	                          texture_filter_mode == TextureFilterMode::Bilinear
++	                                  ? SDL_TRUE
++	                                  : SDL_FALSE) < 0;
++	return !picture_refused;
+ }
++#endif
+ 
+ void SdlRenderer::PresentFrame()
+ {
+@@ -360,6 +403,20 @@
+ 		return;
+ 	}
+ 	present_needed = false;
++
++	// The picture at its own size, for the desktop to scale; drawn here only for a capture of the window's
++	// picture, or where the desktop cannot.
++	const bool capturing = CAPTURE_IsCapturingPostRenderImage();
++	if (!capturing && PresentPicture()) {
++		return;
++	}
++	if (texture_stale) {
++		SDL_UpdateTexture(texture,
++		                  nullptr,
++		                  last_framebuf.surface->pixels,
++		                  last_framebuf.surface->pitch);
++		texture_stale = false;
++	}
+ #endif
+ 
+ 	SDL_RenderClear(renderer);
+@@ -374,6 +431,12 @@
+ 		GFX_CaptureRenderedImage();
+ 	}
+ 
++#if defined(__ossys__)
++	if (capturing && PresentPicture()) {
++		return;
++	}
++#endif
++
+ 	SDL_RenderPresent(renderer);
+ }
+ 
+--- a/src/gui/render/sdl_renderer.h
++++ b/src/gui/render/sdl_renderer.h
+@@ -108,6 +108,15 @@
+ 	// OSSys: true if there is something to show that the window has not got: a frame that changed, or a picture of
+ 	// a new size or place. A present with nothing new is left out (PresentFrame).
+ 	bool present_needed = true;
++
++	// OSSys: the frame is shown at its own size, scaled by the desktop (SDL_OSSYS_PresentPicture), in place of
++	// being stretched to the window here. The viewport, where the picture stands in the window, gives its shape.
++	// `picture_refused`: it could not be (the picture is then drawn as elsewhere, and it is not asked again);
++	// `texture_stale`: the texture, which is filled only when it is to be drawn, has not got the last frame.
++	bool PresentPicture();
++	SDL_Rect viewport_px = {};
++	bool picture_refused = false;
++	bool texture_stale   = false;
+ #endif
+ 
+ 	SDL_Texture* texture = {};
