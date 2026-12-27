@@ -169,3 +169,21 @@ test("an image opened with DOS from the Filer's menu, and a folder dropped on it
   expect(mounts, mounts).toMatch(/^\s*A:\s+FAT image\s.*FLOP\.IMG/m);
   expect(mounts, mounts).toMatch(/^\s*D:\s+Local directory\s+\/home\/dos5\/EXTRA/m);
 });
+
+// SIEVE.COM: the sieve of Eratosthenes over 8191 flags (129,251 instructions a pass), again and again for five seconds
+// by the CMOS clock, then the count of passes written, 32 bits, to R.BIN in its folder.
+const SIEVE = "6JUAop8B6I8AOgafAXT3op8BHgf8vwAguf8fsAHzqjHbgL8AIAB0GonYAdgFAwCJ3gHGgf7+H3cJxoQAIAABxuvxQ4H7/h922IMGoQEBgxajAQDoQgA6Bp8BdQPps/+inwGKHqABMP/R46GhAYmHpQH+DqABdAPpmP+0PDHJurEBzSGJw7RAuRAAuqEBzSG0Ps0huABMzSEwwOZw5HHDAAUAAAAAAAAAAAAAAAAAAAAAUi5CSU4A";
+
+test("with cycles = max a DOS program has the machine's speed, not the least", async ({ page }) => {
+  test.setTimeout(240_000);
+  await boot(page);
+  const term = await openTerminal(page);
+  const there = await sh(page, term, "test -x /usr/systems/dos/bin/dosbox && echo yes || echo no");
+  test.skip(there.trim() !== "yes", "DOSBox Staging is not in this image");
+  await sh(page, term, `rm -rf /home/dos7 && mkdir /home/dos7 && echo ${SIEVE} | base64 -d > /home/dos7/SIEVE.COM && chmod 755 /home/dos7/SIEVE.COM && printf '[cpu]\\ncpu_cycles = max\\ncpu_cycles_protected = max\\n' > /home/dos7/dosbox.conf && echo made`);
+  // (A frame presented once waited for the screen, and Staging then lowered the cycles to its least, 200 a millisecond:
+  // 8 passes in the five seconds. The floor is 4 million instructions a second, twenty times that and far under what
+  // any machine gives.)
+  const passes = Number((await sh(page, term, "cd /home/dos7 && ./SIEVE.COM >/dev/null 2>&1; od -An -tu4 -N4 R.BIN", 120_000)).trim());
+  expect(passes).toBeGreaterThan(150);
+});

@@ -1,0 +1,71 @@
+DOSBox Staging 0.83.0 for OSSys: a frame that brings nothing new is not presented.
+- src/gui/render/sdl_renderer.cpp, sdl_renderer.h: Staging presents at DOS's rate (70 times a second) whether the
+  frame changed or not, and with the software renderer each present is the whole picture stretched to the window and
+  the window's pixels copied to the desktop: about 4 ms a frame, a fifth of the emulation's thread, for a screen
+  standing still. The window keeps what it was last given, so PresentFrame returns at once unless a frame changed
+  (PrepareFrame gave the texture new pixels), the picture's size or place did, or a picture of the window is being
+  captured.
+
+--- a/src/gui/render/sdl_renderer.cpp
++++ b/src/gui/render/sdl_renderer.cpp
+@@ -176,11 +176,17 @@
+ 	if (SDL_RenderSetViewport(renderer, &sdl_draw_rect_px) < 0) {
+ 		LOG_ERR("SDL: Error setting viewport: %s", SDL_GetError());
+ 	}
++#if defined(__ossys__)
++	present_needed = true;
++#endif
+ }
+ 
+ void SdlRenderer::NotifyRenderSizeChanged(const int render_width_px,
+                                           const int render_height_px)
+ {
++#if defined(__ossys__)
++	present_needed = true;
++#endif
+ 	if (texture) {
+ 		SDL_DestroyTexture(texture);
+ 	}
+@@ -335,6 +341,9 @@
+ 		                  last_framebuf.surface->pitch);
+ 
+ 		last_framebuf_dirty = false;
++#if defined(__ossys__)
++		present_needed = true;
++#endif
+ 	}
+ }
+ 
+@@ -342,6 +351,17 @@
+ {
+ 	assert(texture);
+ 
++#if defined(__ossys__)
++	// OSSys: Staging presents every frame at DOS's rate, changed or not, and here each present is the software
++	// renderer stretching the whole picture to the window and the window's pixels copied to the desktop. The
++	// window keeps what it was last given (OSSys's SDL driver shows it again by itself when the window comes back
++	// into sight), so a frame that brings nothing new is not presented.
++	if (!present_needed && !CAPTURE_IsCapturingPostRenderImage()) {
++		return;
++	}
++	present_needed = false;
++#endif
++
+ 	SDL_RenderClear(renderer);
+ 	SDL_RenderCopy(renderer, texture, nullptr, nullptr);
+ 
+--- a/src/gui/render/sdl_renderer.h
++++ b/src/gui/render/sdl_renderer.h
+@@ -104,6 +104,12 @@
+ 	// True if the last framebuffer has been updated since the last present
+ 	bool last_framebuf_dirty = false;
+ 
++#if defined(__ossys__)
++	// OSSys: true if there is something to show that the window has not got: a frame that changed, or a picture of
++	// a new size or place. A present with nothing new is left out (PresentFrame).
++	bool present_needed = true;
++#endif
++
+ 	SDL_Texture* texture = {};
+ 
+ 	TextureFilterMode texture_filter_mode = TextureFilterMode::Bilinear;

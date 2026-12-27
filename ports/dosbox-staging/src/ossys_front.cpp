@@ -320,8 +320,11 @@ std::vector<std::string> OSSYS_FrontEnd(int argc, char* argv[])
 	}
 	quiet = true;
 	// The video driver fits the picture to the window, scaled, as the window is resized; and the window takes the
-	// desktop's keys (SDL_ossyshop_wimp.c).
+	// desktop's keys (SDL_ossyshop_wimp.c). A frame presented never waits for the screen to have shown the one
+	// before: Staging presents at DOS's rate (70 a second) and keeps its own time, and a wait of a screen's frame
+	// in each put its clock behind for ever, which "cycles = max" answers by lowering the cycles to the least.
 	setenv("SDL_OSSYS_FIT", "1", 0);
+	setenv("SDL_OSSYS_PACE", "0", 0);
 	if (TakeDesktopKeys) {
 		setenv("SDL_OSSYS_CAPTURE_KEYS", "1", 0);
 	}

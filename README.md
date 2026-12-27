@@ -87,6 +87,17 @@ which since the base's 26 Dec 2026 change holds what it buffers to the two
 fragments SDL asks for (the base's ADR 0018, its note), about 21 ms here.
 General MIDI goes by the MPU-401 to FluidSynth with the system's soundfont.
 
+The picture and speed (27 Dec 2026): Staging draws through SDL's software
+renderer into a window of 800 by 600, which the desktop scales to the size the
+user gives it (`SDL_OSSYS_FIT`). A frame is presented only when it changed
+(`patches/0007-present-what-changed.patch`: Staging otherwise stretches and
+pushes all 70 frames a second, changed or not), and a present never waits for
+the screen (`SDL_OSSYS_PACE=0`, set by the front end: the wait once made
+`cycles = max` fall to 200 cycles a millisecond, since Staging lowers the
+cycles whenever a millisecond tick comes more than 15 ms late). `cpu_cycles =
+max` in a `dosbox.conf` now gives the machine's speed: over 100 million
+instructions a second in a browser on the machine it was measured on.
+
 The application `apps/Utilities/!DOS` (the group's, as `/usr/systems/dos` is)
 gives the prompt in the machine folder `~/DOS`, which it makes the first time:
 `drives/c` (C:), a commented `dosbox.conf`, `Saves`, `Captures`, `ROMs` and
