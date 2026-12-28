@@ -3,8 +3,9 @@
 The MS-DOS personality: a component of OSSys. It runs MS-DOS programs (`.exe`
 and `.com` files, and batch files, `.bat`) on OSSys, each in a window of its
 own, in a whole emulated PC: DOSBox Staging 0.83.0, built for WebAssembly, with
-its interpreting cores (normal, simple, full and prefetch; the dynamic cores,
-which write machine code and jump to it, cannot run here), Sound Blaster, AdLib,
+its interpreting cores (normal, simple, full and prefetch) and its dynamic
+recompiler with a back end of OSSys's own that writes WebAssembly (below),
+Sound Blaster, AdLib,
 Gravis UltraSound, General MIDI through FluidSynth, the Roland MT-32 through
 libmt32emu (with the user's own ROMs), and a VGA or SVGA screen drawn by SDL
 into the window.
@@ -14,6 +15,33 @@ which licence.
 
 Optional: an image built without it simply has no MS-DOS personality. It builds
 on the base and on ossys-lgpl (FluidSynth and libmt32emu).
+
+## The dynamic core
+
+Staging's dynamic cores write machine code into memory and jump to it, which a
+WebAssembly program cannot do. `ports/dosbox-staging/src/risc_wasm.h` is a back
+end for its portable recompiler (dynrec) that writes WebAssembly instead: each
+block of x86 code becomes a function, and `src/risc_wasm_run.h` gathers the
+blocks that have run 50 times into modules of up to 48 and loads them into the
+program with OSSys's `<ossys/code.h>`; until then, and for everything the
+recompiler leaves alone, the normal core interprets
+(`patches/0009-dynamic-core-in-webassembly.patch`). `core = auto`, OSSys's
+setting, is this core in real and protected mode; `core = normal` in a
+machine's or a program's `dosbox.conf` is the interpreter alone. Processor-bound
+code runs 2.6 to 5.8 times as fast at `cycles = max` (a loop writing the screen
+1.3 to 1.65). What would gain nothing is the normal core's, so that nothing is
+slower than with `core = normal`: blocks that end in a callback, an INT or an
+IRET, single-stepping, code in a page written to as data, and the whole machine
+for a few milliseconds at a time while a program is in DOS call after call or
+waiting at a prompt; REP MOVS, STOS and LODS are helpers written as the normal
+core's loops are. `DOSBOX_JIT_STATS=1` in the environment prints what was
+compiled when DOSBox ends (`DOSBOX_JIT_LEAVE=0` and `DOSBOX_JIT_STRINGS=0` turn
+those two off, for comparing). `tests/workloads.ts` holds the DOS programs,
+written there as bytes, that check it against the interpreter: an instruction
+test of 252 sections, 16-bit protected mode (a call gate, an interrupt gate, a
+32-bit segment, faults returned from), 32-bit protected mode, paging with page
+faults, the trap flag with the timer interrupting, code that changes itself,
+the sieve and a timer count.
 
 ## How it plugs in
 

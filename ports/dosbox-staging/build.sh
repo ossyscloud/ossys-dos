@@ -27,7 +27,7 @@
 # Where the program lives is the manifest's `program` (decision 5 of the plan): everything here follows from it.
 #
 # Licences: DOSBox Staging is GPL-2.0-or-later (LICENSE), with the libraries it carries in src/libs under their own
-# (licenses/); OSSys's changes (patches/, src/ossys_front.cpp) are under the same licence. Linked in: FluidSynth
+# (licenses/); OSSys's changes (patches/, src/) are under the same licence. Linked in: FluidSynth
 # (LGPL-2.1-or-later) and libmt32emu (LGPL-2.1-or-later) from ossys-lgpl; SpeexDSP, Opus and opusfile (BSD-3-Clause),
 # iir1 (MIT), SDL 2 and SDL2_image (Zlib), libpng, zlib, and the C and C++ run-times, from the base; Asio 1.28.0
 # (header only, BSL-1.0).
@@ -35,10 +35,12 @@
 # The build is Staging's CMake and ninja (the build machine's), as a cross build: a toolchain file names ossys-cc and
 # ossys-c++, with threads and C++ exceptions (Staging throws, and so do iir1 and FluidSynth), and without Asyncify
 # (OSSYS_CC_NOASYNCIFY: the program forks only to restart itself, which then fails, saying so). Left out: OpenGL
-# (texture output in software through SDL), the dynamic cores (they write x86 or ARM code and jump to it: only the
-# interpreting cores, normal, simple, full and prefetch, are built), ALSA, ManyMouse, the debugger and the tests.
-# What the patches change, each with its reason, is in patches/*.patch; the front end, src/ossys_front.cpp, says what
-# it does at its top.
+# (texture output in software through SDL), ALSA, ManyMouse, the debugger and the tests. The cores: the interpreting
+# ones (normal, simple, full, prefetch) and the dynamic recompiler, dynrec, with a back end of OSSys's own that writes
+# WebAssembly (src/risc_wasm.h, the code generator, and src/risc_wasm_run.h, which makes modules of the blocks that
+# run often and loads them by <ossys/code.h>: hence OSSYS_CC_JIT, a table that can grow; ADR 0156 of the base's
+# documents). What the patches change, each with its reason, is in patches/*.patch; the front end,
+# src/ossys_front.cpp, says what it does at its top.
 #
 # DOSBOX_JOBS sets ninja's jobs (6); DOSBOX_KEEP_SOURCE=1 builds the source already unpacked in .cache/dos/src as it is,
 # without unpacking and patching it again (for work on the patches).
@@ -50,7 +52,7 @@ OSSYS_PORT_THREADS=1 "$(port libcxx)/build.sh"
 "$(port mt32emu)/build.sh"
 for lib in iir1 speexdsp opusfile; do "$(port "$lib")/build.sh"; done
 
-export OSSYS_CC_THREADS=1 OSSYS_CXX_EXCEPTIONS=1 OSSYS_CC_NOASYNCIFY=1
+export OSSYS_CC_THREADS=1 OSSYS_CXX_EXCEPTIONS=1 OSSYS_CC_NOASYNCIFY=1 OSSYS_CC_JIT=1
 dev="$ports/dev-threads" version=0.83.0
 program="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["program"])' "$here/personality.json")"
 prefix="$(dirname "$(dirname "$program")")"
@@ -76,6 +78,19 @@ if [ -z "${DOSBOX_KEEP_SOURCE:-}" ] || [ ! -f "$src/CMakeLists.txt" ]; then
   for p in "$here"/patches/*.patch; do patch -s -p1 -d "$src" < "$p"; done
 fi
 install -m 644 "$here/src/ossys_front.cpp" "$here/src/ossys_front.h" "$src/src/misc/"
+# The dynamic recompiler's WebAssembly back end (patches/0009), and the list of the functions the decoder has
+# generated code call, each named so that the compiler gives its type: every function whose address the decoder's
+# sources take as a void pointer.
+install -m 644 "$here/src/risc_wasm.h" "$here/src/risc_wasm_run.h" "$src/src/cpu/core_dynrec/"
+python3 -I -c '
+import re, sys
+names = set()
+for f in sys.argv[2:]:
+    text = re.sub(r"/\*.*?\*/", "", open(f).read(), flags=re.S)
+    names.update(re.findall(r"\(\s*void\s*\*\s*\)\s*\(?\s*&?\s*([A-Za-z_]\w*)\s*[,)]", text))
+names -= {"val", "mem", "func", "op1", "op2", "data", "dest", "ptr"}
+open(sys.argv[1], "w").write("".join(f"WASM_HELPER({n})\n" for n in sorted(names)))' \
+  "$src/src/cpu/core_dynrec/wasm_helpers.inc" "$src"/src/cpu/core_dynrec/{decoder.h,decoder_basic.h,decoder_opcodes.h,operators.h,dyn_fpu.h,dyn_mmx.h}
 # Asio, header only (BSL-1.0), the version Widelands' recipe fetches too: Staging's IPX and serial-over-TCP use it.
 asio="$ports/asio-1.28.0"
 if [ ! -f "$asio/include/asio.hpp" ]; then
@@ -149,7 +164,7 @@ if [ ! -f "$build/build.ninja" ] || [ "$here/build.sh" -nt "$build/build.ninja" 
     -DSDL2_DIR="$build/cmake/SDL2" -DSDL2_image_DIR="$build/cmake/SDL2_image" -DMT32Emu_DIR="$dev/lib/cmake/MT32Emu" \
     -Diir_DIR="$dev/lib/cmake/iir" -DFluidSynth_DIR="$dev/lib/cmake/fluidsynth" \
     -DCMAKE_C_FLAGS="-pthread -w $simde -isystem $build/compat" \
-    -DCMAKE_CXX_FLAGS="-pthread -fexceptions -w $simde ${force[*]} -isystem $asio/include -isystem $build/compat -DASIO_STANDALONE -DASIO_DISABLE_EPOLL -DASIO_DISABLE_EVENTFD -include $build/compat/ossys_prefix.h" \
+    -DCMAKE_CXX_FLAGS="-pthread -fexceptions -w $simde ${force[*]} -isystem $asio/include -isystem $build/compat -isystem $repo/packages/c/include -DASIO_STANDALONE -DASIO_DISABLE_EPOLL -DASIO_DISABLE_EVENTFD -include $build/compat/ossys_prefix.h" \
     -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG" -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG" \
     -DCMAKE_EXE_LINKER_FLAGS="-pthread -fexceptions -Wl,--strip-all" \
     -DCMAKE_CXX_STANDARD_LIBRARIES="-L$dev/lib -lpng16 -lz -lm" \
@@ -182,7 +197,7 @@ install -m 644 "$src/LICENSE" "$stage/doc/COPYING"
 cp -r "$src/licenses" "$stage/doc/licenses"
 install -m 644 -t "$stage/doc" "$src/README.md"
 install -m 644 "$here/build.sh" "$stage/doc/ossys/build.sh"
-install -m 644 -t "$stage/doc/ossys" "$here"/patches/*.patch "$here"/src/ossys_front.cpp "$here"/src/ossys_front.h "$here/dosbox-ossys.conf"
+install -m 644 -t "$stage/doc/ossys" "$here"/patches/*.patch "$here"/src/* "$here/dosbox-ossys.conf"
 lib="$stage/doc/libraries"
 tar -xzOf "$ports/opus-1.6.1.tar.gz" opus-1.6.1/COPYING > "$lib/opus.COPYING"
 tar -xzOf "$ports/opusfile-0.12.tar.gz" opusfile-0.12/COPYING > "$lib/opusfile.COPYING"
@@ -206,8 +221,9 @@ to it are under the same licence as DOSBox Staging.
                       SHA-256 $sha
 
 OSSys's changes are in ossys/: the patches (patch -p1 in the release's directory), each saying what it changes and
-why, and OSSys's front end (ossys_front.cpp and ossys_front.h, put into src/misc), which turns the words OSSys
-starts a DOS program with into Staging's command line; ossys/build.sh (OSSys's
+why, OSSys's front end (ossys_front.cpp and ossys_front.h, put into src/misc), which turns the words OSSys
+starts a DOS program with into Staging's command line, and the dynamic recompiler's WebAssembly back end
+(risc_wasm.h and risc_wasm_run.h, put into src/cpu/core_dynrec); ossys/build.sh (OSSys's
 components/ossys-dos/ports/dosbox-staging/build.sh, copied here) builds it and gives the configuration, and
 ossys/dosbox-ossys.conf is OSSys's settings.
 

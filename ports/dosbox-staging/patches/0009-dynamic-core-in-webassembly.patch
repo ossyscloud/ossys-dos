@@ -1,0 +1,442 @@
+DOSBox Staging 0.83.0 for OSSys: the dynamic recompiler (dynrec) with a back end that writes WebAssembly.
+- CMakeLists.txt, src/dosbox_config.h.in.cmake: C_TARGET_CPU_WASM, set for wasm32 with C_DYNREC; no per-page
+  write-or-execute there (the cache holds bytes that are compiled later, never run where they lie).
+- src/cpu/core_dynrec.cpp: the back end, core_dynrec/risc_wasm.h (the code generator the decoder calls) and
+  core_dynrec/risc_wasm_run.h (what makes modules of blocks and loads them, by OSSys's <ossys/code.h>); both are
+  OSSys's own files, put there by the recipe. A block's bytes in the cache are a WebAssembly function's body, so
+  blocks stand 256 bytes apart at the closest and there are 72 thousand CacheBlocks. A block that is not compiled
+  yet (it becomes a function of a module once it has run 50 times) is run by the normal core, instruction for
+  instruction; a compiled one is called through the program's table by the index in its CacheBlock. If a module
+  cannot be loaded the core hands over to the normal core for good. After a callback the normal core has what
+  follows it too, with no block looked up; when 16 callbacks have come with next to nothing compiled run between them it is
+  the machine's core outright for four milliseconds (longer each time); and code in a page that is mostly written to as data is its as well (risc_wasm_run.h
+  says why, with what it measured). With the trap flag set the normal core's stepping function steps, not
+  dynrec's (the PIC holds interrupts back for the normal core's alone).
+- src/cpu/core_dynrec/decoder.h: the back end is told where a block starts.
+- src/cpu/dyn_cache.h: a CacheBlock's index, module, count and state for the back end; the back end told when a
+  block is cleared (self-modifying code, the cache wrapping round), so that a module whose blocks have all gone
+  is unloaded; the CacheBlocks made when the cache is, not at the program's start; no executable mapping and no
+  instruction cache to flush. A CodePageHandler counts the writes that reach it from the normal core and the
+  emulator's own code and change no code, and gives the page back when the back end says it is a page of data.
+- src/cpu/cpu.cpp: `core = auto` is the dynamic core in real mode too (upstream's auto is the normal core in real
+  mode, since x86 code is costly to make; here only what runs often is compiled), and the cache is made for it.
+
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -277,6 +277,7 @@
+ 
+ set(C_TARGET_CPU_ARM    OFF)
+ set(C_TARGET_CPU_X86    OFF)
++set(C_TARGET_CPU_WASM   OFF)
+ 
+ option(OPT_FORCE_DYNREC "Force DYNREC dynamic recompiler (not x86-64 optimized)" OFF)
+ 
+@@ -310,10 +311,12 @@
+ 
+ elseif (CMAKE_SYSTEM_PROCESSOR STREQUAL "wasm32")
+ 
+-  # WebAssembly (OSSys): no dynamic core can run, since code cannot be written and jumped to; the
+-  # interpreting cores (normal, simple, full, prefetch) all can. Unaligned loads are allowed.
++  # WebAssembly (OSSys): the interpreting cores (normal, simple, full, prefetch), and the dynamic
++  # recompiler with a back end that writes WebAssembly (core_dynrec/risc_wasm.h): code cannot be written
++  # into memory and jumped to, but a module can be made and loaded. Unaligned loads are allowed.
++  set(C_TARGET_CPU_WASM  ON)
+   set(C_DYNAMIC_X86      OFF)
+-  set(C_DYNREC           OFF)
++  set(C_DYNREC           ON)
+   set(C_FPU_X86          OFF)
+   set(C_UNALIGNED_MEMORY ON)
+ 
+@@ -334,7 +337,9 @@
+   set(HAVE_SYS_SOCKET_H ON)
+ endif()
+ 
+-set(C_PER_PAGE_W_OR_X ON)
++if (NOT C_TARGET_CPU_WASM)
++  set(C_PER_PAGE_W_OR_X ON)
++endif()
+ 
+ option(OPT_OPENGL "Enable OpenGL render backend" ON)
+ if (OPT_OPENGL)
+--- a/src/cpu/core_dynrec/decoder.h
++++ b/src/cpu/core_dynrec/decoder.h
+@@ -36,6 +36,9 @@
+ 	dyn_mem_write(cache_addr, cache_bytes);
+ 
+ 	InitFlagsOptimization();
++#if C_TARGET_CPU_WASM
++	wasm_begin_block();
++#endif
+ 
+ 	// every codeblock that is run sets cache.block.running to itself
+ 	// so the block linking knows the last executed block
+--- a/src/cpu/core_dynrec.cpp
++++ b/src/cpu/core_dynrec.cpp
+@@ -45,8 +45,16 @@
+ #define CACHE_MAXSIZE	(4096*2)
+ #define CACHE_TOTAL		(1024*1024*8)
+ #define CACHE_PAGES		(512)
++#if C_TARGET_CPU_WASM
++// A block's bytes here are a WebAssembly function's body, some hundreds of bytes: with blocks
++// placed every 256 bytes at the closest, the cache holds at most 32,768, and each may have a
++// second CacheBlock for a page it crosses into.
++#define CACHE_BLOCKS	(72*1024)
++#define CACHE_ALIGN		(256)
++#else
+ #define CACHE_BLOCKS	(128*1024)
+ #define CACHE_ALIGN		(16)
++#endif
+ #define DYN_HASH_SHIFT	(4)
+ #define DYN_PAGE_HASH	(4096>>DYN_HASH_SHIFT)
+ #define DYN_LINKS		(16)
+@@ -141,6 +149,9 @@
+ #elif C_TARGET_CPU_ARM
+ #include "core_dynrec/risc_armv8le.h"
+ 
++#elif C_TARGET_CPU_WASM
++#include "core_dynrec/risc_wasm.h"
++
+ #else
+ #error "Unsupported target CPU"
+ #endif
+@@ -152,6 +163,10 @@
+ 
+ #include "core_dynrec/decoder.h"
+ 
++#if C_TARGET_CPU_WASM
++#include "core_dynrec/risc_wasm_run.h"
++#endif
++
+ CacheBlock *LinkBlocks(BlockReturn ret)
+ {
+ 	// the last instruction was a control flow modifying instruction
+@@ -198,6 +213,23 @@
+ 
+ Bits CPU_Core_Dynrec_Run() noexcept
+ {
++#if C_TARGET_CPU_WASM
++	if (wasm.off) {
++		return CPU_Core_Normal_Run();
++	}
++	if (wasm.run_on) {
++		// The normal core gave a callback's number last time: what follows the callback (its stub's
++		// IRET, the caller's next instructions) is the normal core's too, with no block looked up.
++		wasm.run_on = false;
++		if (wasm_lend()) {
++			return CPU_Core_Normal_Run();
++		}
++		Bits nc_retcode;
++		if (CPU_Cycles > 0 && !wasm_interpret(WASM_RUN_ON, nc_retcode)) {
++			return nc_retcode;
++		}
++	}
++#endif
+ 	for (;;) {
+ 		// Determine the linear address of CS:EIP
+ 		PhysPt ip_point=SegPhys(cs)+reg_eip;
+@@ -206,6 +238,20 @@
+ 			return debugCallback;
+ #endif
+ 
++#if C_TARGET_CPU_WASM
++		if (wasm_data_pages && wasm_in_data_page(ip_point)) {
++			// A page the emulator writes to more often than its code runs (risc_wasm_run.h): the
++			// normal core has it for now.
++			Bits nc_retcode;
++			if (CPU_Cycles <= 0) {
++				return CBRET_NONE;
++			}
++			if (wasm_interpret(WASM_DATA_RUN, nc_retcode)) {
++				continue;
++			}
++			return nc_retcode;
++		}
++#endif
+ 		CodePageHandler *chandler = nullptr;
+ 		// see if the current page is present and contains code
+ 		if (MakeCodePage(ip_point, chandler)) {
+@@ -244,8 +290,31 @@
+ run_block:
+ 		cache.block.running=nullptr;
+ 		// now we're ready to run the dynamic code block
++#if C_TARGET_CPU_WASM
++		if (block->cache.wstate != WASM_COMPILED && !wasm_warm(block)) {
++			// Not compiled yet (it has not run often enough to be worth a module): the normal
++			// core runs its instructions. How many it runs changes nothing but where the next
++			// block is looked for; when it has run them all and nothing else happened
++			// (CPU_Cycles at -1: its loop ended, and was not left), the next block follows here.
++			if (CPU_Cycles <= 0) {
++				return CBRET_NONE;
++			}
++			++wasm.cold_runs;
++			Bits nc_retcode;
++			if (wasm_interpret(block->cache.wops, nc_retcode)) {
++				continue;
++			}
++			return nc_retcode;
++		}
++		const auto wasm_cycles_before = CPU_Cycles;
++		BlockReturn ret = (reinterpret_cast<BlockReturn (*)()>(static_cast<uintptr_t>(block->cache.fn)))();
++		if (CPU_Cycles < wasm_cycles_before) {
++			wasm_cycles += static_cast<uint32_t>(wasm_cycles_before - CPU_Cycles);
++		}
++#else
+ //		BlockReturn ret=((BlockReturn (*)(void))(block->cache.start))();
+ 		BlockReturn ret=core_dynrec.runcode(block->cache.start);
++#endif
+ 
+ 		switch (ret) {
+ 		case BR_Iret:
+@@ -259,7 +328,11 @@
+ 				break;
+ 			}
+ 			// trapflag is set, switch to the trap-aware decoder
++#if C_TARGET_CPU_WASM
++			wasm_step();
++#else
+ 			cpudecoder=CPU_Core_Dynrec_Trap_Run;
++#endif
+ 			return CBRET_NONE;
+ 
+ 		case BR_Normal:
+@@ -349,10 +422,19 @@
+ void CPU_Core_Dynrec_Cache_Init(bool enable_cache) {
+ 	// Initialize code cache and dynamic blocks
+ 	cache_init(enable_cache);
++#if C_TARGET_CPU_WASM
++	wasm_lent = false; // (the configuration has just chosen the core)
++	if (enable_cache) {
++		wasm_init();
++	}
++#endif
+ }
+ 
+ void CPU_Core_Dynrec_Cache_Close(void) {
+ 	cache_close();
++#if C_TARGET_CPU_WASM
++	wasm_report();
++#endif
+ }
+ 
+ #endif
+--- a/src/cpu/cpu.cpp
++++ b/src/cpu/cpu.cpp
+@@ -3570,7 +3570,13 @@
+ 			cpudecoder = &CPU_Core_Dyn_X86_Run;
+ 			CPU_Core_Dyn_X86_SetFPUMode(false);
+ #elif C_DYNREC
++#if C_TARGET_CPU_WASM
++			// OSSys: "auto" is the dynamic core in real mode as in protected mode (it compiles only
++			// what runs often, and the normal core runs the rest, so real-mode programs gain too).
++			cpudecoder = &CPU_Core_Dynrec_Run;
++#else
+ 			auto_determine_mode.auto_core = true;
++#endif
+ 
+ 		} else if (cpu_core == "dynamic") {
+ 			cpudecoder = &CPU_Core_Dynrec_Run;
+@@ -3582,7 +3588,7 @@
+ 		CPU_Core_Dyn_X86_Cache_Init((cpu_core == "dynamic") ||
+ 		                            (cpu_core == "dynamic_nodhfpu"));
+ #elif C_DYNREC
+-		CPU_Core_Dynrec_Cache_Init(cpu_core == "dynamic");
++		CPU_Core_Dynrec_Cache_Init(cpudecoder == &CPU_Core_Dynrec_Run);
+ #endif
+ 	}
+ 
+--- a/src/cpu/dyn_cache.h
++++ b/src/cpu/dyn_cache.h
+@@ -71,6 +71,16 @@
+ 		uint8_t* wmapmask = {};
+ 		uint16_t maskstart = 0;
+ 		uint16_t masklen   = 0;
++#if C_TARGET_CPU_WASM
++		// The WebAssembly back end's (core_dynrec/risc_wasm_run.h): the table index of the function
++		// to call for this block, its module, how often the interpreting core has run it, whether
++		// it is compiled, and its length in instructions.
++		uint32_t fn     = 0;
++		uint16_t wmod   = 0;
++		uint16_t whits  = 0;
++		uint8_t wstate  = 0;
++		uint8_t wops    = 0;
++#endif
+ 
+ 		// Manage the write mask
+ 		void DeleteWriteMask();
+@@ -134,7 +144,14 @@
+ static uint8_t* cache_code             = {};
+ static uint8_t* cache_code_link_blocks = {};
+ 
++#if C_TARGET_CPU_WASM
++// (Made in cache_init: a program that never uses the dynamic core does not pay for them.)
++static std::vector<CacheBlock> cache_blocks;
++static void wasm_block_cleared(CacheBlock* block);
++static bool wasm_data_page(Bitu phys_page, uint32_t& writes, double& since);
++#else
+ static std::vector<CacheBlock> cache_blocks(CACHE_BLOCKS);
++#endif
+ static CacheBlock link_blocks[2] = {}; // default linking (specially marked)
+ 
+ // the CodePageHandler class provides access to the contained
+@@ -159,6 +176,9 @@
+ 
+ 		active_blocks=0;
+ 		active_count=16;
++#if C_TARGET_CPU_WASM
++		wasm_writes = 0;
++#endif
+ 
+ 		// initialize the maps with zero (no cache blocks as well as
+ 		// code present)
+@@ -229,11 +249,21 @@
+ 			E_Exit("wb:non-readable code page found that is no ROM page");
+ 		}
+ 		addr&=4095;
+-		if (host_readb(hostmem + addr) == val)
++		if (host_readb(hostmem + addr) == val) {
++#if C_TARGET_CPU_WASM
++			WasmIdleWrite();
++#endif
+ 			return;
++		}
+ 		host_writeb(hostmem + addr, val);
+ 		// see if there's code where we are writing to
+ 		if (!write_map[addr]) {
++#if C_TARGET_CPU_WASM
++			if (active_blocks) {
++				WasmIdleWrite();
++				return;
++			}
++#endif
+ 			if (active_blocks)
+ 				return; // still some blocks in this page
+ 			active_count--;
+@@ -257,11 +287,21 @@
+ 			E_Exit("ww:non-readable code page found that is no ROM page");
+ 		}
+ 		addr&=4095;
+-		if (host_readw(hostmem + addr) == val)
++		if (host_readw(hostmem + addr) == val) {
++#if C_TARGET_CPU_WASM
++			WasmIdleWrite();
++#endif
+ 			return;
++		}
+ 		host_writew(hostmem + addr, val);
+ 		// see if there's code where we are writing to
+ 		if (!read_unaligned_uint16(&write_map[addr])) {
++#if C_TARGET_CPU_WASM
++			if (active_blocks) {
++				WasmIdleWrite();
++				return;
++			}
++#endif
+ 			if (active_blocks)
+ 				return; // still some blocks in this page
+ 			active_count--;
+@@ -285,11 +325,21 @@
+ 			E_Exit("wd:non-readable code page found that is no ROM page");
+ 		}
+ 		addr&=4095;
+-		if (host_readd(hostmem + addr) == val)
++		if (host_readd(hostmem + addr) == val) {
++#if C_TARGET_CPU_WASM
++			WasmIdleWrite();
++#endif
+ 			return;
++		}
+ 		host_writed(hostmem + addr, val);
+ 		// see if there's code where we are writing to
+ 		if (!read_unaligned_uint32(&write_map[addr])) {
++#if C_TARGET_CPU_WASM
++			if (active_blocks) {
++				WasmIdleWrite();
++				return;
++			}
++#endif
+ 			if (active_blocks)
+ 				return; // still some blocks in this page
+ 			active_count--;
+@@ -539,6 +589,21 @@
+ 	// hash map to quickly find the cache blocks in this page
+ 	CacheBlock *hash_map[1 + DYN_PAGE_HASH] = {};
+ 
++#if C_TARGET_CPU_WASM
++public:
++	// The WebAssembly back end's (risc_wasm_run.h, wasm_data_page): writes to the page, none where its code
++	// is, by the normal core or the emulator's own code, counted, and when the count began. A page written
++	// so more often than code runs is given back, and its code left to the normal core for a while.
++	uint32_t wasm_writes = 0;
++	double wasm_since    = 0;
++	void WasmIdleWrite()
++	{
++		if (wasm_data_page(phys_page, wasm_writes, wasm_since)) {
++			ClearRelease();
++		}
++	}
++private:
++#endif
+ 	Bitu active_blocks = 0; // the number of cache blocks in this page
+ 	Bitu active_count = 0;  // delaying parameter to not immediately release
+ 	                        // a page
+@@ -644,6 +709,9 @@
+ void CacheBlock::Clear()
+ {
+ 	Bitu ind;
++#if C_TARGET_CPU_WASM
++	wasm_block_cleared(this);
++#endif
+ 	// check if this is not a cross page block
+ 	if (hash.index) for (ind=0;ind<2;ind++) {
+ 		CacheBlock * fromlink=link[ind].from;
+@@ -877,7 +945,9 @@
+                                       [[maybe_unused]] size_t size,
+                                       [[maybe_unused]] const bool execute)
+ {
+-#if defined(HAVE_PTHREAD_WRITE_PROTECT_NP)
++#if C_TARGET_CPU_WASM
++	// The cache holds bytes that are compiled later: never executed where they lie.
++#elif defined(HAVE_PTHREAD_WRITE_PROTECT_NP)
+ #if defined(HAVE_BUILTIN_AVAILABLE)
+ 	if (__builtin_available(macOS 11.0, *))
+ #endif
+@@ -927,7 +997,9 @@
+ 	// The instruction cache must always be flushed after writing JIT code,
+ 	// regardless of the per-page W^X policy. Architectures with split I/D
+ 	// caches (e.g., PPC64, ARM) will execute stale instructions otherwise.
+-#if defined(HAVE_BUILTIN_CLEAR_CACHE)
++#if C_TARGET_CPU_WASM
++	// (No instruction cache holds these bytes.)
++#elif defined(HAVE_BUILTIN_CLEAR_CACHE)
+ 	const auto start     = static_cast<char*>(ptr);
+ 	const auto start_val = reinterpret_cast<uintptr_t>(start);
+ 	const auto end_val = start_val + size;
+@@ -956,6 +1028,9 @@
+ 			return;
+ 		}
+ 		cache_initialized = true;
++#if C_TARGET_CPU_WASM
++		cache_blocks = std::vector<CacheBlock>(CACHE_BLOCKS);
++#endif
+ 		cache.block.free = &cache_blocks[0];
+ 		// initialize the cache blocks
+ 		for (int i=0;i<CACHE_BLOCKS-1;i++) {
+@@ -978,7 +1053,7 @@
+ 			}
+ 			assert(lp_vmem);
+ 			cache_code_start_ptr = static_cast<uint8_t *>(lp_vmem);
+-#elif defined(HAVE_MMAP)
++#elif defined(HAVE_MMAP) && !C_TARGET_CPU_WASM
+ 			int map_flags = MAP_PRIVATE | MAP_ANON;
+ 			int prot_flags = PROT_READ | PROT_WRITE | PROT_EXEC;
+ #if defined(HAVE_MAP_JIT)
+--- a/src/dosbox_config.h.in.cmake
++++ b/src/dosbox_config.h.in.cmake
+@@ -40,6 +40,7 @@
+ // Target CPU we're compiling for; only one of these can be 1
+ #cmakedefine01 C_TARGET_CPU_ARM
+ #cmakedefine01 C_TARGET_CPU_X86
++#cmakedefine01 C_TARGET_CPU_WASM
+ 
+ // Define to 1 if target CPU supports unaligned memory access
+ #cmakedefine01 C_UNALIGNED_MEMORY

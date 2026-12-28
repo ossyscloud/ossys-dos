@@ -4,6 +4,9 @@ Everything here that is OSSys's own work is under the GNU General Public
 License, version 2 or (at your option) any later version (GPL-2.0-or-later),
 whose full text is LICENSE: the recipe (ports/dosbox-staging/build.sh), the
 front end (ports/dosbox-staging/src/ossys_front.cpp and ossys_front.h), the
+dynamic recompiler's WebAssembly back end (ports/dosbox-staging/src/risc_wasm.h
+and risc_wasm_run.h, which implement the interface DOSBox's own back ends do
+and are compiled into its core_dynrec), the
 personality's manifest (ports/dosbox-staging/personality.json), OSSys's
 settings (ports/dosbox-staging/dosbox-ossys.conf), the desktop's files
 (ports/dosbox-staging/!Boot, with its pictures, drawn for OSSys), the

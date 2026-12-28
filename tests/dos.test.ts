@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bootStack, FakeAudio, out, root, shutDown, type Stack } from "@ossys/test-kit";
+import { conf, cputest, paged, pm16, pm32, sections, sieve, smc, step } from "./workloads.ts";
 
 const staged = new URL(".cache/ports/systems/dos/bin/dosbox", root).pathname;
 const image = new URL(".cache/img/", root).pathname;
@@ -139,6 +140,36 @@ describe.skipIf(!inImage)("MS-DOS programs, started by DOSBox Staging from the i
     const script = "mkdir -p '/home/!Boot/ROGAME' && cp /tmp/d/HELLO.COM '/home/!Boot/ROGAME/' && '/home/!Boot/ROGAME/HELLO.COM' kept"
       + " && cat ~/DOS/Saves/ROGAME/HELLO.TXT && ls '/home/!Boot/ROGAME'";
     expect(await run(["/bin/bash", "-c", script])).toEqual({ code: 0, text: "hello from DOS: keptHELLO.COM\n" });
+  }, 180_000);
+
+  // The dynamic core (DOSBox's recompiler with OSSys's WebAssembly back end, `core = auto`) against the interpreting
+  // one (`core = normal`): programs of our own (workloads.ts), each leaving words made of its results. They must agree,
+  // word for word; and the dynamic core must have compiled blocks in each, or the check would be of nothing.
+  it("gives with the dynamic core what the interpreting core gives: instructions and their flags, protected mode in 16 and 32 bits, paging, faults, the trap flag, code that changes itself", async () => {
+    const programs = { CPUTEST: cputest(), PM32: pm32(), PAGED: paged(), PM16: pm16(), STEP: step(), SMC: smc(), SIEVE: sieve(2) };
+    const names = Object.keys(programs) as (keyof typeof programs)[];
+    for (const core of ["normal", "auto"] as const) {
+      mkdirSync(join(dir, core));
+      writeFileSync(join(dir, core, "dosbox.conf"), conf(core));
+      for (const n of names) writeFileSync(join(dir, core, `${n}.COM`), programs[n], { mode: 0o755 });
+    }
+    const script = `for c in normal auto; do cd /tmp/d/$c; for p in ${names.join(" ")}; do DOSBOX_JIT_STATS=1 ./$p.COM 2>> stats.txt; mv R.BIN $p.BIN; done; done; echo done`;
+    expect(await run(["/bin/bash", "-c", script])).toEqual({ code: 0, text: "done\n" });
+    const result = (core: string, n: string) => readFileSync(join(dir, core, `${n}.BIN`));
+    const words = (b: Buffer) => sections.map((_, i) => b.readUInt16LE(2 * i));
+    const normal = words(result("normal", "CPUTEST")), auto = words(result("auto", "CPUTEST"));
+    expect(sections.filter((_, i) => normal[i] !== auto[i])).toEqual([]);
+    // (Not every section the same word, which a test that ran nothing would give.)
+    expect(new Set(normal).size).toBeGreaterThan(sections.length / 2);
+    for (const n of ["PM32", "PAGED", "PM16", "STEP", "SMC"]) expect(result("auto", n).toString("hex"), n).toBe(result("normal", n).toString("hex"));
+    expect(result("normal", "PAGED").readUInt32LE(8)).toBe(20); // the page faults
+    expect(result("normal", "PM16").readUInt16LE(4)).toBe(3000); // the faults past the tables' limits
+    for (const core of ["normal", "auto"]) expect(result(core, "SIEVE").readUInt16LE(4), core).toBe(1899); // the primes
+    const compiled = [...readFileSync(join(dir, "auto", "stats.txt"), "latin1").matchAll(/(\d+) compiled/g)].map((m) => Number(m[1]));
+    expect(compiled.length).toBe(names.length);
+    // (STEP is stepped throughout, which is the normal core's work: nothing of it is compiled.)
+    expect(names.filter((_, i) => !compiled[i])).toEqual(["STEP"]);
+    expect(readFileSync(join(dir, "normal", "stats.txt"), "latin1")).not.toMatch(/[1-9]\d* compiled/);
   }, 180_000);
 
   it("is not there for someone outside the group dos", async () => {

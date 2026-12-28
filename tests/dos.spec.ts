@@ -8,7 +8,9 @@
 // ports dosbox-staging, then OSSYS_RISCOS_MODULES=1 pnpm image). Files and images: a floppy's image opened by the Filer's
 // Open with DOS is A:, and a folder dropped on the window the next free drive (D:).
 import { expect, test } from "@playwright/test";
+import { gzipSync } from "node:zlib";
 import { boot, item, openTerminal, sh, viewer } from "@ossys/test-kit/e2e";
+import { conf, cputest, paged, pm16, pm32, sieve, smc, step } from "./workloads.ts";
 
 test("a DOS window opens with the prompt, and takes what is typed", async ({ page }) => {
   test.setTimeout(180_000);
@@ -186,6 +188,34 @@ test("with cycles = max a DOS program has the machine's speed, not the least", a
   // any machine gives.)
   const passes = Number((await sh(page, term, "cd /home/dos7 && ./SIEVE.COM >/dev/null 2>&1; od -An -tu4 -N4 R.BIN", 120_000)).trim());
   expect(passes).toBeGreaterThan(150);
+});
+
+// The dynamic core (`core = auto`: blocks that run often compiled to WebAssembly) against the interpreting one
+// (`core = normal`), with programs of our own (workloads.ts): the same results from each, and more passes of the sieve
+// in three seconds (about three times as many on a quiet machine: half as many again is asked).
+test("the dynamic core gives what the interpreting core gives, sooner", async ({ page }) => {
+  test.setTimeout(300_000);
+  await boot(page);
+  const term = await openTerminal(page);
+  const there = await sh(page, term, "test -x /usr/systems/dos/bin/dosbox && echo yes || echo no");
+  test.skip(there.trim() !== "yes", "DOSBox Staging is not in this image");
+  const programs = { CPUTEST: cputest(), PM32: pm32(), PAGED: paged(), PM16: pm16(), STEP: step(), SMC: smc(), SIEVE: sieve(3) };
+  await sh(page, term, "rm -rf /home/dos8 && mkdir -p /home/dos8/normal /home/dos8/auto && cd /home/dos8 && echo made");
+  for (const [name, bytes] of Object.entries(programs)) {
+    // (Typed a piece at a time: a line of many thousands of characters is slow to type and to read back.)
+    for (const piece of gzipSync(bytes).toString("base64").match(/.{1,1000}/g)!) await sh(page, term, `echo ${piece} >> ${name}.b64; echo more`);
+    await sh(page, term, `base64 -d ${name}.b64 | gunzip > normal/${name}.COM && chmod 755 normal/${name}.COM && cp normal/${name}.COM auto/ && echo made`);
+  }
+  await sh(page, term, `printf '${conf("normal").replace(/\n/g, "\\n")}' > normal/dosbox.conf && printf '${conf("auto").replace(/\n/g, "\\n")}' > auto/dosbox.conf && echo made`);
+  const names = Object.keys(programs).join(" ");
+  await sh(page, term, `for c in normal auto; do for p in ${names}; do (cd $c && ./$p.COM >/dev/null 2>&1; mv R.BIN $p.BIN); done; done; echo ran`, 240_000);
+  // (Each DOS window took the keyboard, and the last gave it to nobody.)
+  await term.getByRole("textbox", { name: "Terminal input" }).focus();
+  const same = await sh(page, term, "for p in CPUTEST PM32 PAGED PM16 STEP SMC; do cmp -s normal/$p.BIN auto/$p.BIN && echo -n \"$p \"; done; echo");
+  expect(same.trim()).toBe("CPUTEST PM32 PAGED PM16 STEP SMC");
+  const passes = (await sh(page, term, "od -An -tu4 -N4 normal/SIEVE.BIN; od -An -tu4 -N4 auto/SIEVE.BIN")).trim().split(/\s+/).map(Number);
+  expect(passes[0]).toBeGreaterThan(100);
+  expect(passes[1]! / passes[0]!, `${passes.join(" and ")} passes`).toBeGreaterThan(1.5);
 });
 
 // MOUSE.COM: in mode 12h (640 by 480), then 13h (320 by 200), then 3 (text), resets the mouse driver (INT 33h) and waits
