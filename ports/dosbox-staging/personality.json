@@ -1,7 +1,7 @@
 {
   "name": "dos",
   "title": "MS-DOS programs",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "kind": "confined",
   "group": "dos",
   "program": "/usr/systems/dos/bin/dosbox",
@@ -14,7 +14,7 @@
   ],
   "reach": {
     "interfaces": ["ossys:kernel/process", "ossys:desktop/wimp", "ossys:audio/output", "ossys:system/personalities"],
-    "files": { "/home": "rw", "/tmp": "rw", "/usr/systems/dos": "ro", "/usr/share/soundfonts": "ro" },
+    "files": { "/home": "rw", "/home/.config/dosbox": "rw", "/tmp": "rw", "/usr/systems/dos": "ro", "/usr/share/soundfonts": "ro" },
     "starts": [],
     "network": false,
     "clipboard": true,
