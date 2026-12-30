@@ -7,10 +7,22 @@
 // pauses (Staging's title says PAUSED) and goes on when it is seen again. Skipped when the image has no DOSBox (pnpm
 // ports dosbox-staging, then OSSYS_RISCOS_MODULES=1 pnpm image). Files and images: a floppy's image opened by the Filer's
 // Open with DOS is A:, and a folder dropped on the window the next free drive (D:).
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { gzipSync } from "node:zlib";
 import { boot, item, openTerminal, sh, viewer } from "@ossys/test-kit/e2e";
 import { conf, cputest, paged, pm16, pm32, sieve, smc, step } from "./workloads.ts";
+
+/** Waits for DOS's prompt: light text on black, along the screen's left edge. (What is typed before it is there, past fifteen keys, is lost.) */
+const prompted = (canvas: Locator): Promise<void> => expect.poll(() => canvas.evaluate((el) => {
+  const c = el as HTMLCanvasElement;
+  const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+  let light = 0, dark = 0;
+  for (let i = 0; i < d.length; i += 4 * 7) {
+    if (d[i]! > 150 && d[i + 1]! > 150 && d[i + 2]! > 150) light++;
+    else if (d[i]! < 30 && d[i + 1]! < 30 && d[i + 2]! < 30) dark++;
+  }
+  return light > 50 && dark > light * 10;
+}), { timeout: 60_000 }).toBe(true);
 
 test("a DOS window opens with the prompt, and takes what is typed", async ({ page }) => {
   test.setTimeout(180_000);
@@ -23,18 +35,7 @@ test("a DOS window opens with the prompt, and takes what is typed", async ({ pag
   const win = page.locator('.window[data-kind="canvas"]').filter({ has: page.locator(".title", { hasText: "DOSBox" }) });
   await expect(win).toBeVisible({ timeout: 90_000 });
   const canvas = win.locator("canvas");
-  // The prompt: light text on black, along the screen's left edge.
-  const text = () => canvas.evaluate((el) => {
-    const c = el as HTMLCanvasElement;
-    const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
-    let light = 0, dark = 0;
-    for (let i = 0; i < d.length; i += 4 * 7) {
-      if (d[i]! > 150 && d[i + 1]! > 150 && d[i + 2]! > 150) light++;
-      else if (d[i]! < 30 && d[i + 1]! < 30 && d[i + 2]! < 30) dark++;
-    }
-    return light > 50 && dark > light * 10;
-  });
-  await expect.poll(text, { timeout: 60_000 }).toBe(true);
+  await prompted(canvas);
   // (Given the keyboard without a click, which DOS would have as a mouse click.)
   await canvas.focus();
   // (DOS reads the keys, not the characters: the colon is Shift and the key beside L, as a person types it. Typed at a
@@ -150,7 +151,7 @@ test("an image opened with DOS from the Filer's menu, and a folder dropped on it
   await page.locator('.menu .entry[data-text="Open with DOS"]').click();
   const win = page.locator('.window[data-kind="canvas"]');
   await expect(win).toHaveCount(1, { timeout: 120_000 });
-  await page.waitForTimeout(1500);
+  await prompted(win.locator("canvas"));
   // The folder dropped on the window: the first free drive from D:.
   await item(folder, "EXTRA").dragTo(win.locator("canvas"), { targetPosition: { x: 40, y: 40 } });
   await page.waitForTimeout(1000);
